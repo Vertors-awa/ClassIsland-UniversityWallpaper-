@@ -481,7 +481,12 @@ public sealed class CampusContentService
         var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
         var candidates = images.Where(image => IsUniversityPhotoCandidate(image.Title, schoolName, blockedKeywords) &&
             excludedUrls?.Contains(image.DownloadUrl) != true).ToList();
-        if (candidates.Count == 0) return null;
+        if (candidates.Count == 0)
+        {
+            LastMonoRollDiagnostic = $"MonoRoll：图库清单 {images.Count} 项；高校“{schoolName}”没有同时满足学校身份与校园场景证据的标题候选。";
+            return null;
+        }
+        LastMonoRollDiagnostic = $"MonoRoll：高校“{schoolName}”匹配到 {candidates.Count} 项高校校园候选。";
         return candidates[_random.Next(candidates.Count)];
     }
 
@@ -529,7 +534,10 @@ public sealed class CampusContentService
         try
         {
             if (_monoRollCache is not null && DateTime.UtcNow < _monoRollCacheExpiresUtc)
+            {
+                LastMonoRollDiagnostic = $"MonoRoll：使用缓存图库清单，共 {_monoRollCache.Count} 项。";
                 return _monoRollCache;
+            }
 
             // Verify the upstream module still describes the documented data format before parsing it.
             var module = await GetTextSafeAsync(MonoRollModule.ToString(), 2_000_000, ct);
