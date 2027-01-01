@@ -72,12 +72,20 @@ public sealed class CampusContentService
 
     private async Task<List<University>> GetUniversitiesAsync(CancellationToken ct)
     {
+        var bundledPath = Path.Combine(AppContext.BaseDirectory, "Data", "universities.json");
+        var cachePath = Path.Combine(_cacheFolder, "universities.json");
+        var list = new List<University>();
+        try { if (File.Exists(bundledPath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(bundledPath, ct)) ?? new()); } catch { }
+        try { if (File.Exists(cachePath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(cachePath, ct)) ?? new()); } catch { }
+        // Wikidata is an optional enrichment source, never a first-run prerequisite.
+        try
+        {
         var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description) = 'zh') } SERVICE wikibase:label { bd:serviceParam wikibase:language 'zh,en'. } } LIMIT 3000";
         var url = "https://query.wikidata.org/sparql?format=json&query=" + Uri.EscapeDataString(query);
         using var response = await Http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-        var list = new List<University>();
+        var online = new List<University>();
         foreach (var row in doc.RootElement.GetProperty("results").GetProperty("bindings").EnumerateArray())
         {
             var idUrl = row.GetProperty("school").GetProperty("value").GetString() ?? "";
@@ -86,9 +94,16 @@ public sealed class CampusContentService
             var city = row.TryGetProperty("cityLabel", out var cityValue) ? cityValue.GetProperty("value").GetString() : null;
             var description = row.TryGetProperty("description", out var descriptionValue) ? descriptionValue.GetProperty("value").GetString() : null;
             if (id.Length > 0 && name.Length > 1 && !name.StartsWith("Q", StringComparison.Ordinal))
-                list.Add(new University(id, name, city ?? "中国大陆", description ?? "中国大陆高等教育机构", idUrl));
+                online.Add(new University(id, name, city ?? "中国大陆", description ?? "中国大陆高等教育机构", idUrl));
         }
-        return list.DistinctBy(x => x.Id).ToList();
+        list.AddRange(online);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { /* International service unavailable: keep bundled and cached data. */ }
+        var merged = list.Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name))
+            .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+        if (merged.Count > 0) try { await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(merged), ct); } catch { }
+        return merged;
     }
 
     private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct)
@@ -147,10 +162,8 @@ public sealed class CampusContentService
         var path = Path.Combine(_cacheFolder, key + ".jpg");
         if (!File.Exists(path))
         {
-            using var response = await Http.GetAsync(image.DownloadUrl, ct);
-            response.EnsureSuccessStatusCode();
-            await using var stream = File.Create(path);
-            await response.Content.CopyToAsync(stream, ct);
+            var bytes = await SafeHttp.GetBytesAsync(image.DownloadUrl, 25_000_000, ct, requireImage: true);
+            await File.WriteAllBytesAsync(path, bytes, ct);
         }
         return path;
     }
