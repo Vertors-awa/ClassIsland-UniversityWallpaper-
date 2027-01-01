@@ -259,9 +259,15 @@ public sealed class WallpaperTransitionService
         for (var y = 0; y < height; y++)
         for (var x = 0; x < width; x++)
         {
-            var sx = Math.Clamp((int)((x + 0.5) * 320 / width), 0, 319);
-            var sy = Math.Clamp((int)((y + 0.5) * 320 / height), 0, 319);
-            pixels[(y * width + x) * 4 + 3] = (byte)(mask[sy * 320 + sx] * 255);
+            var fx = Math.Clamp((x + 0.5) * 320 / width - 0.5, 0, 319);
+            var fy = Math.Clamp((y + 0.5) * 320 / height - 0.5, 0, 319);
+            var x0 = (int)fx; var y0 = (int)fy;
+            var x1 = Math.Min(319, x0 + 1); var y1 = Math.Min(319, y0 + 1);
+            var tx = (float)(fx - x0); var ty = (float)(fy - y0);
+            var top = mask[y0 * 320 + x0] * (1 - tx) + mask[y0 * 320 + x1] * tx;
+            var bottom = mask[y1 * 320 + x0] * (1 - tx) + mask[y1 * 320 + x1] * tx;
+            var alpha = top * (1 - ty) + bottom * ty;
+            pixels[(y * width + x) * 4 + 3] = (byte)(Math.Clamp(alpha, 0, 1) * 255);
         }
         var result = BitmapSource.Create(width, height, 96, 96, PixelFormats.Bgra32, null, pixels, width * 4);
         result.Freeze();
