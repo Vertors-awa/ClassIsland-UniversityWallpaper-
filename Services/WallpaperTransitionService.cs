@@ -151,7 +151,10 @@ public sealed class WallpaperTransitionService
 
     private float[] CreateSubjectMask(BitmapSource source)
     {
-        if (!File.Exists(_modelPath)) throw new InvalidOperationException("主体分割模型尚未就绪，本次使用普通淡化。");
+        Task? warmup;
+        lock (_modelGate) warmup = _modelWarmup;
+        if (warmup is null || !warmup.IsCompleted || !File.Exists(_modelPath))
+            throw new InvalidOperationException("主体分割模型尚未完成下载与完整性校验，本次使用普通淡化。");
         using var sessionOptions = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
