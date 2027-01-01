@@ -598,12 +598,42 @@ public sealed class CampusContentService
     {
         var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image.DownloadUrl))).ToLowerInvariant();
         var path = Path.Combine(_cacheFolder, key + ".jpg");
-        if (!File.Exists(path))
+        var bytes = File.Exists(path)
+            ? await File.ReadAllBytesAsync(path, ct)
+            : await SafeHttp.GetBytesAsync(image.DownloadUrl, 25_000_000, ct, requireImage: true);
+        try
         {
-            var bytes = await SafeHttp.GetBytesAsync(image.DownloadUrl, 25_000_000, ct, requireImage: true);
-            await File.WriteAllBytesAsync(path, bytes, ct);
+            ValidateImageBytes(bytes);
         }
+        catch
+        {
+            if (File.Exists(path)) File.Delete(path);
+            throw;
+        }
+        if (!File.Exists(path))
+            await File.WriteAllBytesAsync(path, bytes, ct);
         return path;
+    }
+
+    private static void ValidateImageBytes(byte[] bytes)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                using var stream = new MemoryStream(bytes, writable: false);
+                var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+                if (frame.PixelWidth < 1200 || frame.PixelHeight < 675 ||
+                    (double)frame.PixelWidth / frame.PixelHeight < 1.2)
+                    throw new InvalidDataException($"图片分辨率或宽高比不符合要求：{frame.PixelWidth}×{frame.PixelHeight}；最低要求 1200×675，宽高比不低于 1.2。");
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) throw new InvalidDataException("图片格式或分辨率校验失败。", failure);
     }
 
     private static void ComposeWallpaper(string imagePath, string outputPath, University school, LicensedImage image)
