@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
@@ -14,7 +15,7 @@ public sealed class CustomImageSourceService
     private readonly RemoteConfigurationService _remoteConfiguration;
     private readonly object _diagnosticsLock = new();
     private readonly List<string> _lastDiagnostics = new();
-    private readonly Dictionary<string, DateTime> _sourceCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, DateTime> _sourceCooldowns = new(StringComparer.OrdinalIgnoreCase);
 
     public CustomImageSourceService(PluginSettings settings, RemoteConfigurationService remoteConfiguration)
     {
