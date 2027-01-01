@@ -452,6 +452,12 @@ public sealed class CampusContentService
         var pages = new List<(string Url, bool AdmissionsPage)>();
         if (school.OfficialPages is not null)
             pages.AddRange(school.OfficialPages.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => (x, false)));
+        // University-owned campus pages and homepage always outrank admissions portals.
+        if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
+            pages.Add((school.OfficialHomepage, false));
+
+        // Only pages discovered from the bundled provincial examination-authority index
+        // may be treated as admissions sources. Respect the corresponding settings switch.
         if (_customSources.Settings.Data.EnableProvincialAdmissionsSources &&
             school.Id.StartsWith("prov-", StringComparison.OrdinalIgnoreCase))
         {
@@ -461,10 +467,6 @@ public sealed class CampusContentService
             if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
                 pages.Add((school.AdmissionsSourcePage, true));
         }
-        if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
-            pages.Add((school.OfficialHomepage, false));
-        if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
-            pages.Add((school.AdmissionsSourcePage, true));
 
         var blocked = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
         foreach (var (address, admissionsPage) in pages.DistinctBy(x => x.Url, StringComparer.OrdinalIgnoreCase).Take(5))
@@ -481,11 +483,12 @@ public sealed class CampusContentService
             {
                 if (!Uri.TryCreate(school.OfficialHomepage, UriKind.Absolute, out var officialUri))
                     continue;
-                var host = pageUri.Host.TrimStart("www.".ToCharArray());
-                var officialHost = officialUri.Host.TrimStart("www.".ToCharArray());
+                static string NormalizeHost(string value) =>
+                    value.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? value[4..] : value;
+                var host = NormalizeHost(pageUri.Host);
+                var officialHost = NormalizeHost(officialUri.Host);
                 if (!host.Equals(officialHost, StringComparison.OrdinalIgnoreCase) &&
-                    !host.EndsWith("." + officialHost, StringComparison.OrdinalIgnoreCase) &&
-                    !officialHost.EndsWith("." + host, StringComparison.OrdinalIgnoreCase))
+                    !host.EndsWith("." + officialHost, StringComparison.OrdinalIgnoreCase))
                     continue;
             }
             else if (!school.Id.StartsWith("prov-", StringComparison.OrdinalIgnoreCase))
@@ -586,9 +589,9 @@ public sealed class CampusContentService
                     if (excludedUrls?.Contains(candidate.Url) == true)
                         continue;
                     var institution = admissionsPage ? "省级招考/招生信息平台" : "高校官方网站";
-                    var license = "个人本机非商业使用（仅本机缓存，不再分发；须遵守来源网站声明）";
-                    var artist = "原网页未标注（来源机构：" + institution + "）";
-                    var credit = "个人本机使用；来源页面：" + pageUri;
+                    var license = "未声明开放许可；仅作为用户本机个人非商业用途候选，须遵守来源网站条款（不代表获得再分发授权）";
+                    var artist = "原网页未标注（来源机构：" + institution + "；请以原页面署名为准）";
+                    var credit = "本机个人使用候选；来源页面：" + pageUri;
                     reportOfficialSourceDiagnostic(school.Name, pageUri,
                         $"发现候选“{candidate.Title}”，等待图片分辨率/文件有效性校验。");
                     return new LicensedImage(
