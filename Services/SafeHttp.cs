@@ -15,13 +15,16 @@ internal static class SafeHttp
         return client;
     }
 
-    public static async Task<byte[]> GetBytesAsync(string address, int maxBytes, CancellationToken ct, bool requireImage)
+    public static async Task<byte[]> GetBytesAsync(string address, int maxBytes, CancellationToken ct, bool requireImage, string? accept = null)
     {
         var uri = new Uri(address, UriKind.Absolute);
         for (var hop = 0; hop <= 4; hop++)
         {
             await ValidatePublicHostAsync(uri, ct);
-            using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (!string.IsNullOrWhiteSpace(accept))
+                request.Headers.Accept.ParseAdd(accept);
+            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             if ((int)response.StatusCode is >= 300 and < 400)
             {
                 if (response.Headers.Location is null) throw new HttpRequestException("重定向缺少目标地址。");
