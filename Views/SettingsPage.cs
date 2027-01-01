@@ -58,6 +58,22 @@ public sealed class SettingsPage : SettingsPageBase
         };
         root.Children.Add(internationalSwitch);
 
+        root.Children.Add(new TextBlock { Text = "高校分类显示", FontSize = 18, FontWeight = FontWeight.SemiBold });
+        root.Children.Add(new TextBlock
+        {
+            Text = "选择壁纸轮换时参与抽取的高校类别。985高校单独归入985类，不会重复计入211类；其它类包含不属于985/211的高校。",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.72
+        });
+        var show985 = new ToggleSwitch { Content = "显示985高校", IsChecked = _settings.Data.Show985Universities };
+        var show211 = new ToggleSwitch { Content = "显示211高校（不含985）", IsChecked = _settings.Data.Show211Universities };
+        var showOther = new ToggleSwitch { Content = "显示其它高校", IsChecked = _settings.Data.ShowOtherUniversities };
+        show985.IsCheckedChanged += (_, _) => { _settings.Data.Show985Universities = show985.IsChecked ?? false; _settings.Save(); };
+        show211.IsCheckedChanged += (_, _) => { _settings.Data.Show211Universities = show211.IsChecked ?? false; _settings.Save(); };
+        showOther.IsCheckedChanged += (_, _) => { _settings.Data.ShowOtherUniversities = showOther.IsChecked ?? false; _settings.Save(); };
+        root.Children.Add(show985);
+        root.Children.Add(show211);
+        root.Children.Add(showOther);
+
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var on = new Button { Content = "测试：开启壁纸", MinWidth = 150 };
         var off = new Button { Content = "测试：关闭壁纸", MinWidth = 150 };
