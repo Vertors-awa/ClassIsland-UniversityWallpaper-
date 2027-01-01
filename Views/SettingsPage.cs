@@ -26,7 +26,7 @@ public sealed class SettingsPage : SettingsPageBase
         root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
         root.Children.Add(new TextBlock
         {
-            Text = "课间自动展示高校校园照片；准备上课时按 ClassIsland 当前生效的提醒配置恢复原壁纸。内置 Wikimedia Commons，并支持自定义网页、RSS/Atom 和 JSON API 来源。",
+            Text = "课间自动展示高校校园照片；准备上课时按 ClassIsland 当前生效的提醒配置恢复原壁纸。首次启动使用内置高校目录；可配置国内网站、RSS/Atom 和 JSON API 图片来源。",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
 
@@ -41,6 +41,21 @@ public sealed class SettingsPage : SettingsPageBase
         _automaticSwitch.IsCheckedChanged += (_, _) => _service.SetAutomaticEnabled(_automaticSwitch.IsChecked ?? false);
         autoSection.Children.Add(_automaticSwitch);
         root.Children.Add(autoSection);
+
+        var internationalSwitch = new ToggleSwitch
+        {
+            Content = "启用国际来源（Wikidata 高校目录补充 / Wikimedia Commons 图片）",
+            IsChecked = _settings.Data.EnableInternationalSources
+        };
+        internationalSwitch.IsCheckedChanged += (_, _) =>
+        {
+            _settings.Data.EnableInternationalSources = internationalSwitch.IsChecked ?? false;
+            _settings.Save();
+            _status.Text = _settings.Data.EnableInternationalSources
+                ? "国际来源已启用；若当前网络无法访问，将自动跳过并保留本地目录。"
+                : "国际来源已关闭；仅使用内置/缓存高校目录和自定义图片来源。";
+        };
+        root.Children.Add(internationalSwitch);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var on = new Button { Content = "测试：开启壁纸", MinWidth = 150 };
@@ -62,7 +77,7 @@ public sealed class SettingsPage : SettingsPageBase
         root.Children.Add(new TextBlock { Text = "图片来源管理", FontSize = 18, FontWeight = FontWeight.SemiBold });
         root.Children.Add(new TextBlock
         {
-            Text = "自定义来源按列表顺序依次尝试；单个来源失败会自动跳过。网页自动识别 OpenGraph 图片，RSS/Atom 读取媒体附件，JSON API 可配置字段路径。图片必须提供可识别的 CC BY、CC BY-SA、CC0 或公有领域许可；无许可元数据的普通网页图片不会自动采用。内置 Wikimedia Commons 在自定义来源之后作为回退来源。",
+            Text = "自定义来源按列表顺序依次尝试；单个来源失败会自动跳过。网页模式只接受图片元素自身的 data-license 与 data-author/data-artist 元数据，不把网页级许可声明套用到所有图片；RSS/Atom 读取媒体附件，JSON API 可配置图片、标题、许可、许可链接、作者和来源页面字段。图片必须提供可识别的 CC BY、CC BY-SA、CC0 或公有领域许可。国际来源默认关闭，可在上方单独启用。",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
 
@@ -73,7 +88,7 @@ public sealed class SettingsPage : SettingsPageBase
         var add = new Button { Content = "添加来源" };
         Grid.SetColumn(name, 0); Grid.SetColumn(endpoint, 1); Grid.SetColumn(kind, 2); Grid.SetColumn(add, 3);
         addGrid.Children.Add(name); addGrid.Children.Add(endpoint); addGrid.Children.Add(kind); addGrid.Children.Add(add);
-        var mapping = new TextBox { Watermark = "JSON 字段路径：图片=image；标题=title；许可=license；作者=author；页面=url", Text = "image|title|license|author|url" };
+        var mapping = new TextBox { Watermark = "JSON 字段路径：图片=image；标题=title；许可=license；许可链接=licenseUrl；作者=author；页面=url", Text = "image|title|license|author|url|licenseUrl" };
         Grid.SetRow(mapping, 1); Grid.SetColumnSpan(mapping, 4); addGrid.Children.Add(mapping);
         root.Children.Add(addGrid);
 
@@ -86,14 +101,14 @@ public sealed class SettingsPage : SettingsPageBase
                 _status.Text = "请填写来源名称和有效的 HTTP/HTTPS 地址。";
                 return;
             }
-            var fields = (mapping.Text ?? "image|title|license|author|url").Split('|');
+            var fields = (mapping.Text ?? "image|title|license|author|url|licenseUrl").Split('|');
             var source = new SourceDefinition
             {
                 Name = name.Text.Trim(), Endpoint = endpoint.Text.Trim(), Kind = kind.SelectedItem?.ToString() ?? "website",
                 Order = _settings.Data.Sources.Count, Enabled = true,
                 ImageUrlPath = fields.ElementAtOrDefault(0) ?? "image", TitlePath = fields.ElementAtOrDefault(1) ?? "title",
                 LicensePath = fields.ElementAtOrDefault(2) ?? "license", ArtistPath = fields.ElementAtOrDefault(3) ?? "author",
-                SourcePagePath = fields.ElementAtOrDefault(4) ?? "url"
+                SourcePagePath = fields.ElementAtOrDefault(4) ?? "url", LicenseUrlPath = fields.ElementAtOrDefault(5) ?? "licenseUrl"
             };
             _settings.Data.Sources.Add(source); _settings.Save(); RenderSources();
             name.Text = ""; endpoint.Text = ""; _status.Text = "来源已添加并保存。";
