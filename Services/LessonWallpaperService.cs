@@ -19,6 +19,7 @@ public sealed class LessonWallpaperService : IHostedService
     private readonly WallpaperController _wallpaper;
     private readonly CampusContentService _content;
     private readonly PluginSettings _settings;
+    private readonly RemoteConfigurationService _remoteConfiguration;
     private bool _showingPluginWallpaper;
     private bool _testMode;
     private bool _suppressUntilNextStateChange;
@@ -30,6 +31,7 @@ public sealed class LessonWallpaperService : IHostedService
         PluginOptions options,
         PluginSettings settings,
         CampusContentService content,
+        RemoteConfigurationService remoteConfiguration,
         ILogger<LessonWallpaperService> logger)
     {
         _lessons = lessons;
@@ -37,6 +39,7 @@ public sealed class LessonWallpaperService : IHostedService
         _logger = logger;
         _settings = settings;
         _content = content;
+        _remoteConfiguration = remoteConfiguration;
         _wallpaper = new WallpaperController(options.ConfigFolder, logger);
     }
 
@@ -46,6 +49,7 @@ public sealed class LessonWallpaperService : IHostedService
     {
         _lessons.PostMainTimerTicked += OnTimerTick;
         _lessons.CurrentTimeStateChanged += OnStateChanged;
+        _remoteConfiguration.ConfigurationUpdated += OnRemoteConfigurationUpdated;
         _showingPluginWallpaper = _wallpaper.IsLatestApplied;
         Synchronize();
         if (_settings.Data.AutomaticWallpaperEnabled && ShouldRefreshContent() && _lessons.CurrentState is not (TimeState.Breaking or TimeState.AfterSchool)) _ = RefreshContentAsync();
@@ -57,6 +61,7 @@ public sealed class LessonWallpaperService : IHostedService
     {
         _lessons.PostMainTimerTicked -= OnTimerTick;
         _lessons.CurrentTimeStateChanged -= OnStateChanged;
+        _remoteConfiguration.ConfigurationUpdated -= OnRemoteConfigurationUpdated;
         // 保留当前壁纸与原壁纸备份，避免 ClassIsland 退出时产生意外闪回。
         return Task.CompletedTask;
     }
@@ -144,6 +149,17 @@ public sealed class LessonWallpaperService : IHostedService
         finally
         {
             _refreshLock.Release();
+        }
+    }
+
+    private void OnRemoteConfigurationUpdated(object? sender, EventArgs e)
+    {
+        _logger.LogInformation("远程配置已热更新；下一次内容刷新将采用新目录、来源和筛选规则。");
+        if (_settings.Data.AutomaticWallpaperEnabled &&
+            !_suppressUntilNextStateChange &&
+            _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool)
+        {
+            _ = RefreshContentAsync();
         }
     }
 
