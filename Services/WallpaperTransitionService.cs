@@ -150,11 +150,11 @@ public sealed class WallpaperTransitionService
             var frameInterval = DurationMs / FrameCount;
             for (var i = 0; i < frames.Count; i++)
             {
-                if (!wallpaper.ApplyTransitionFrame(frames[i])) return ApplyTargetOrRestore(wallpaper, targetPath);
+                if (!wallpaper.ApplyTransitionFrame(frames[i])) return ApplyTargetOrRestore(wallpaper, targetPath, reverse);
                 var remaining = (i + 1) * frameInterval - (int)stopwatch.ElapsedMilliseconds;
                 if (remaining > 0) Thread.Sleep(remaining);
             }
-            return ApplyTargetOrRestore(wallpaper, targetPath);
+            return ApplyTargetOrRestore(wallpaper, targetPath, reverse);
         }
         finally
         {
