@@ -47,27 +47,29 @@ public sealed class CustomImageSourceService
 
     public async Task<IReadOnlyList<SourceImage>> GetImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
-        var result = new List<SourceImage>();
         var remoteSources = _remoteConfiguration.Current.Sources.Where(x => x.Enabled).OrderBy(x => x.Order);
         var localSources = _settings.Data.Sources.Where(x => x.Enabled && !x.IsBuiltIn).OrderBy(x => x.Order);
         var sources = remoteSources.Concat(localSources).ToList();
         var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
+        var results = new ConcurrentBag<(int Index, SourceImage Image)>();
+        using var concurrency = new SemaphoreSlim(4, 4);
 
         if (sources.Count == 0)
             AddDiagnostic($"高校“{schoolName}”：没有启用远程或本地自定义图片来源。");
 
-        foreach (var source in sources)
+        var tasks = sources.Select(async (source, index) =>
         {
-            ct.ThrowIfCancellationRequested();
-            if (_sourceCooldowns.TryGetValue(source.Id, out var unavailableUntil) &&
-                DateTime.UtcNow < unavailableUntil)
-            {
-                AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}”：此前请求失败，暂缓重试至 {unavailableUntil.ToLocalTime():HH:mm}。");
-                continue;
-            }
+            await concurrency.WaitAsync(ct);
             var host = "(地址无效)";
             try
             {
+                if (_sourceCooldowns.TryGetValue(source.Id, out var unavailableUntil) &&
+                    DateTime.UtcNow < unavailableUntil)
+                {
+                    AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}”：此前请求失败，暂缓重试至 {unavailableUntil.ToLocalTime():HH:mm}。");
+                    return;
+                }
+
                 var endpoint = source.Endpoint.Replace("{query}", Uri.EscapeDataString(schoolName), StringComparison.OrdinalIgnoreCase);
                 var uri = ValidateUri(endpoint);
                 host = uri.Host;
@@ -90,19 +92,16 @@ public sealed class CustomImageSourceService
                         reason = "命中远程拒绝关键词";
                     if (reason is null && excludedUrls?.Contains(image.DownloadUrl) == true)
                         reason = "本轮已尝试过该图片地址";
-
-                    if (reason is null)
-                        accepted.Add(image);
-                    else
-                        rejectedReasons[reason] = rejectedReasons.GetValueOrDefault(reason) + 1;
+                    if (reason is null) accepted.Add(image);
+                    else rejectedReasons[reason] = rejectedReasons.GetValueOrDefault(reason) + 1;
                 }
 
                 AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}” ({host})：请求成功，解析 {parsed.Count} 项，许可/安全筛选通过 {accepted.Count} 项，拒绝 {parsed.Count - accepted.Count} 项" +
                     (rejectedReasons.Count == 0 ? "。" : "；拒绝原因：" +
                      string.Join("、", rejectedReasons.Select(x => $"{x.Key} {x.Value} 项")) + "。"));
 
-                result.AddRange(accepted);
-                if (result.Count > 0) break;
+                foreach (var image in accepted)
+                    results.Add((index, image));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -110,9 +109,13 @@ public sealed class CustomImageSourceService
                 _sourceCooldowns[source.Id] = DateTime.UtcNow.AddMinutes(30);
                 AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}” ({host})：请求或解析失败，30 分钟内暂缓重复请求：{DescribeException(ex)}");
             }
-        }
+            finally { concurrency.Release(); }
+        }).ToArray();
 
-        return result;
+        await Task.WhenAll(tasks);
+        return results.OrderBy(x => x.Index).Select(x => x.Image)
+            .GroupBy(x => x.DownloadUrl, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.First()).ToList();
     }
 
     private static Uri ValidateUri(string value)
