@@ -26,30 +26,31 @@ public sealed class WallpaperTransitionService
     private const int DurationMs = 1200;
     private const int FrameCount = 24;
     private const long ModelMaxBytes = 20 * 1024 * 1024;
-    private const string ModelSha256 = "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
-    // Mainland-first order: community mirror, official rembg GitHub release, then the HF Hub.
-    // Every candidate is independently downloaded and must match the exact pinned SHA-256.
-    private static readonly string[] ModelUrls =
+    private const string LegacyModelSha256 = "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
+    private static readonly (string Url, string? Accept)[] ModelDownloadSources =
     {
-        "https://hf-mirror.com/edgetools/u2netp/resolve/main/u2netp.onnx",
-        "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx",
-        "https://huggingface.co/edgetools/u2netp/resolve/main/u2netp.onnx"
+        ("https://api.github.com/repos/Vertors-awa/ClassIsland-UniversityWallpaper-/contents/Data/Models/u2netp.onnx?ref=main", "application/vnd.github.raw+json"),
+        ("https://cdn.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@main/Data/Models/u2netp.onnx", null),
+        ("https://raw.githubusercontent.com/Vertors-awa/ClassIsland-UniversityWallpaper-/main/Data/Models/u2netp.onnx", null)
     };
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(45) };
     private readonly string _modelPath;
+    private readonly string _modelStatePath;
     private readonly string _frameFolder;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private readonly object _modelGate = new();
-    private Task? _modelWarmup;
+    private readonly SemaphoreSlim _modelUpdateGate = new(1, 1);
+    private string _activeModelSha256 = LegacyModelSha256;
+    private string _activeModelVersion = "legacy-u2netp";
 
     public WallpaperTransitionService(PluginOptions options, ILogger<WallpaperTransitionService> logger)
     {
         _modelPath = Path.Combine(options.ConfigFolder, "Models", "u2netp.onnx");
+        _modelStatePath = Path.Combine(options.ConfigFolder, "Models", "u2netp.manifest.json");
         _frameFolder = Path.Combine(options.ConfigFolder, "Transitions");
         _logger = logger;
         Directory.CreateDirectory(Path.GetDirectoryName(_modelPath)!);
         Directory.CreateDirectory(_frameFolder);
+        LoadModelState();
     }
 
     public Task<bool> ApplyCampusAsync(WallpaperController wallpaper, string targetPath) =>
@@ -66,7 +67,6 @@ public sealed class WallpaperTransitionService
         try
         {
             if (!reverse) { wallpaper.PrepareForTransition(); preparedForApply = true; }
-            StartModelWarmup();
             var current = wallpaper.GetCurrentWallpaperPath();
             if (string.IsNullOrWhiteSpace(current) || !File.Exists(current))
                 return ApplyTargetOrRestore(wallpaper, targetPath, reverse);
@@ -178,10 +178,8 @@ public sealed class WallpaperTransitionService
 
     private float[] CreateSubjectMask(BitmapSource source, string wallpaperPath)
     {
-        Task? warmup;
-        lock (_modelGate) warmup = _modelWarmup;
-        if (warmup is null || !warmup.IsCompleted || !File.Exists(_modelPath))
-            throw new InvalidOperationException("主体分割模型尚未完成下载与完整性校验，本次使用普通淡化。");
+        if (!IsVerifiedLocalModel())
+            throw new InvalidOperationException("仓库模型尚未下载或本地 SHA-256 校验未通过，本次使用普通淡化。");
         using var sessionOptions = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -266,73 +264,145 @@ public sealed class WallpaperTransitionService
         }
     }
 
-    private void StartModelWarmup()
+    /// <summary>
+    /// Downloads the repository-published model described by the current remote configuration.
+    /// Existing verified model files remain usable if every network source fails.
+    /// </summary>
+    public async Task<string> UpdateModelAsync(ModelDescriptor? descriptor, CancellationToken cancellationToken = default)
     {
-        lock (_modelGate)
+        if (descriptor is null) return "远程配置未发布模型版本；保留本地模型。";
+        if (string.IsNullOrWhiteSpace(descriptor.Version) || descriptor.Version.Length > 64 ||
+            descriptor.SizeBytes <= 0 || descriptor.SizeBytes > ModelMaxBytes ||
+            descriptor.Sha256.Length != 64 || descriptor.Sha256.Any(c => !Uri.IsHexDigit(c)))
+            return "模型清单字段无效；拒绝下载并保留本地模型。";
+
+        await _modelUpdateGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            if (_modelWarmup is null || (_modelWarmup.IsCompleted && !File.Exists(_modelPath)))
+            var expectedHash = descriptor.Sha256.ToLowerInvariant();
+            if (File.Exists(_modelPath))
             {
-                _modelWarmup = Task.Run(() =>
+                var info = new FileInfo(_modelPath);
+                if (info.Length == descriptor.SizeBytes &&
+                    Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(_modelPath, cancellationToken))).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    try { EnsureModel(); }
-                    catch (Exception ex) { _logger.LogWarning(ex, "U²-NetP 模型下载或校验失败；本次使用普通平滑淡化。"); }
-                });
+                    _activeModelSha256 = expectedHash;
+                    _activeModelVersion = descriptor.Version;
+                    return $"主体分割模型已是最新版本：{descriptor.Version}。";
+                }
             }
-        }
-    }
 
-    private void EnsureModel()
-    {
-        if (File.Exists(_modelPath))
-        {
-            var existing = new FileInfo(_modelPath);
-            if (existing.Length <= ModelMaxBytes &&
-                Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_modelPath))).Equals(ModelSha256, StringComparison.OrdinalIgnoreCase))
-                return;
-            File.Delete(_modelPath);
-        }
+            var failures = new List<string>();
+            byte[]? modelBytes = null;
+            foreach (var source in ModelDownloadSources)
+            {
+                try
+                {
+                    modelBytes = await SafeHttp.GetBytesAsync(source.Url, (int)ModelMaxBytes, cancellationToken, requireImage: false, accept: source.Accept);
+                    if (modelBytes.Length != descriptor.SizeBytes)
+                        throw new InvalidDataException($"模型大小不匹配：收到 {modelBytes.Length}，预期 {descriptor.SizeBytes} bytes。");
+                    var actualHash = Convert.ToHexString(SHA256.HashData(modelBytes)).ToLowerInvariant();
+                    if (!actualHash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidDataException("模型 SHA-256 与远程配置清单不匹配。");
+                    _logger.LogInformation("模型已从仓库来源下载并通过 SHA-256 校验：{Host}", new Uri(source.Url).Host);
+                    break;
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    failures.Add($"{new Uri(source.Url).Host}: {ex.GetType().Name}: {ex.Message}");
+                    _logger.LogWarning(ex, "仓库模型下载源失败，继续尝试下一个入口：{Host}", new Uri(source.Url).Host);
+                }
+            }
 
-        var failures = new List<string>();
-        foreach (var url in ModelUrls)
-        {
-            var temp = _modelPath + ".download";
+            if (modelBytes is null)
+                return "模型更新失败，继续使用上一个本地模型：" + string.Join(" | ", failures);
+
+            var tempPath = _modelPath + ".download";
+            var backupPath = _modelPath + ".previous";
+            var stateTempPath = _modelStatePath + ".tmp";
             try
             {
-                if (File.Exists(temp)) File.Delete(temp);
-                using var response = Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-                response.EnsureSuccessStatusCode();
-                if (response.Content.Headers.ContentLength is long length && (length <= 0 || length > ModelMaxBytes))
-                    throw new InvalidDataException("主体分割模型大小超出限制。");
-                using (var input = response.Content.ReadAsStream())
-                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                await File.WriteAllBytesAsync(tempPath, modelBytes, cancellationToken);
+                ValidateOnnxModel(tempPath);
+                var stateJson = JsonSerializer.Serialize(new
                 {
-                    var buffer = new byte[81920];
-                    long total = 0;
-                    int read;
-                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
-                    {
-                        total += read;
-                        if (total > ModelMaxBytes) throw new InvalidDataException("主体分割模型超过20 MiB限制。");
-                        output.Write(buffer, 0, read);
-                    }
-                    output.Flush(true);
+                    Version = descriptor.Version,
+                    Sha256 = expectedHash,
+                    SizeBytes = descriptor.SizeBytes,
+                    SourceRevision = descriptor.SourceRevision,
+                    UpdatedAtUtc = DateTime.UtcNow
+                }, new JsonSerializerOptions { WriteIndented = true });
+                await File.WriteAllTextAsync(stateTempPath, stateJson, cancellationToken);
+
+                var hadPrevious = File.Exists(_modelPath);
+                if (hadPrevious) File.Copy(_modelPath, backupPath, true);
+                try
+                {
+                    File.Move(tempPath, _modelPath, true);
+                    File.Move(stateTempPath, _modelStatePath, true);
+                }
+                catch
+                {
+                    if (hadPrevious && File.Exists(backupPath)) File.Move(backupPath, _modelPath, true);
+                    else if (File.Exists(_modelPath)) File.Delete(_modelPath);
+                    throw;
                 }
 
-                var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp)));
-                if (!hash.Equals(ModelSha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("模型 SHA-256 不匹配；该下载源未提供预期的官方模型文件。");
-                File.Move(temp, _modelPath, true);
-                _logger.LogInformation("U²-NetP 模型已从可用来源下载并通过 SHA-256 校验：{Host}", new Uri(url).Host);
-                return;
+                _activeModelSha256 = expectedHash;
+                _activeModelVersion = descriptor.Version;
+                try { if (File.Exists(backupPath)) File.Delete(backupPath); } catch { }
+                _logger.LogInformation("主体分割模型更新成功：{Version}，SHA-256 {Sha256}", descriptor.Version, expectedHash);
+                return $"主体分割模型已更新：{descriptor.Version}（SHA-256 {expectedHash[..12]}…）。";
             }
-            catch (Exception ex)
+            finally
             {
-                failures.Add($"{new Uri(url).Host}: {ex.GetType().Name}: {ex.Message}");
-                _logger.LogWarning(ex, "U²-NetP 模型来源不可用或校验失败，继续尝试下一来源：{Host}", new Uri(url).Host);
-                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                try { if (File.Exists(stateTempPath)) File.Delete(stateTempPath); } catch { }
             }
         }
-        throw new AggregateException("所有 U²-NetP 模型下载来源均失败：" + string.Join(" | ", failures));
+        finally { _modelUpdateGate.Release(); }
+    }
+
+    private void LoadModelState()
+    {
+        try
+        {
+            if (!File.Exists(_modelStatePath)) return;
+            using var document = JsonDocument.Parse(File.ReadAllText(_modelStatePath));
+            var root = document.RootElement;
+            if (root.TryGetProperty("Sha256", out var hash) && hash.ValueKind == JsonValueKind.String &&
+                hash.GetString() is string value && value.Length == 64 && value.All(Uri.IsHexDigit))
+                _activeModelSha256 = value.ToLowerInvariant();
+            if (root.TryGetProperty("Version", out var version) && version.ValueKind == JsonValueKind.String)
+                _activeModelVersion = version.GetString() ?? _activeModelVersion;
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "本地模型版本记录损坏；仍会使用旧模型哈希进行验证。"); }
+    }
+
+    private bool IsVerifiedLocalModel()
+    {
+        try
+        {
+            if (!File.Exists(_modelPath)) return false;
+            var info = new FileInfo(_modelPath);
+            if (info.Length <= 0 || info.Length > ModelMaxBytes) return false;
+            var actual = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_modelPath)));
+            return actual.Equals(_activeModelSha256, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    private static void ValidateOnnxModel(string path)
+    {
+        using var options = new SessionOptions { GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC, IntraOpNumThreads = 1 };
+        using var session = new InferenceSession(path, options);
+        var input = session.InputMetadata.Values.FirstOrDefault();
+        var output = session.OutputMetadata.Values.FirstOrDefault();
+        if (input is null || !input.Dimensions.SequenceEqual(new[] { 1, 3, 320, 320 }))
+            throw new InvalidDataException("ONNX 模型输入张量不符合 U²-NetP [1,3,320,320] 约定。");
+        if (output is null || !output.Dimensions.SequenceEqual(new[] { 1, 1, 320, 320 }))
+            throw new InvalidDataException("ONNX 模型输出张量不符合 U²-NetP [1,1,320,320] 约定。");
     }
 
     private static BitmapSource CreateForeground(BitmapSource source, float[] mask)
