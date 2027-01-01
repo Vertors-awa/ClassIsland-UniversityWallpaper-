@@ -211,7 +211,7 @@ public sealed class LessonWallpaperService : IHostedService
     private object? GetNextAttachedSettings()
     {
         var attachedType = AppDomain.CurrentDomain.GetAssemblies()
-            .Select(a => a.GetType("ClassIsland.Shared.Models.Profile.ClassNotificationAttachedSettings", false))
+            .Select(a => a.GetType("ClassIsland.Models.AttachedSettings.ClassNotificationAttachedSettings", false))
             .FirstOrDefault(t => t is not null);
         if (attachedType is null) return null;
 
