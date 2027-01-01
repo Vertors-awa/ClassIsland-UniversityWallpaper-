@@ -45,6 +45,7 @@ public sealed class CampusContentService
     private readonly string _wallpapersFolder;
     private readonly string _cacheFolder;
     private readonly string _historyFile;
+    private readonly string _activeManifestFile;
     private readonly Random _random = new();
     private readonly CustomImageSourceService _customSources;
     private readonly RemoteConfigurationService _remoteConfiguration;
@@ -65,6 +66,7 @@ public sealed class CampusContentService
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
         _cacheFolder = Path.Combine(configFolder, "Cache");
         _historyFile = Path.Combine(configFolder, "history.json");
+        _activeManifestFile = Path.Combine(_wallpapersFolder, "active-resource.json");
         Directory.CreateDirectory(_wallpapersFolder);
         Directory.CreateDirectory(_cacheFolder);
     }
@@ -128,10 +130,14 @@ public sealed class CampusContentService
                         RetrievedAtUtc = DateTime.UtcNow
                     }, new JsonSerializerOptions { WriteIndented = true });
                     await File.WriteAllTextAsync(pendingMetadata, metadata, cancellationToken);
+                    // Publish both files first. The active pointer is the commit point:
+                    // until it is atomically replaced, readers continue using the prior resource.
                     File.Move(pendingMetadata, metadataPath, true);
                     File.Move(pendingImage, output);
+                    ActivateResource(resourceId, output, metadataPath);
                     history.Add(school.Id);
-                    SaveHistory(history);
+                    try { SaveHistory(history); }
+                    catch { /* History is advisory; it must not invalidate a committed resource. */ }
                     report.Succeeded = true;
                     report.MetadataSaved = File.Exists(metadataPath);
                     report.WallpaperPath = output;
@@ -157,6 +163,31 @@ public sealed class CampusContentService
             report.CompletedAtUtc ??= DateTime.UtcNow;
         }
         return null;
+    }
+
+    private void ActivateResource(string resourceId, string imagePath, string metadataPath)
+    {
+        string? previousFileName = null;
+        if (File.Exists(_activeManifestFile))
+        {
+            using var current = JsonDocument.Parse(File.ReadAllText(_activeManifestFile));
+            if (current.RootElement.TryGetProperty("ActiveFileName", out var active) &&
+                active.ValueKind == JsonValueKind.String)
+                previousFileName = active.GetString();
+        }
+
+        var manifest = JsonSerializer.Serialize(new
+        {
+            SchemaVersion = 1,
+            ActiveResourceId = resourceId,
+            ActiveFileName = Path.GetFileName(imagePath),
+            ActiveMetadataFileName = Path.GetFileName(metadataPath),
+            PreviousFileName = previousFileName,
+            ActivatedAtUtc = DateTime.UtcNow
+        }, new JsonSerializerOptions { WriteIndented = true });
+        var temporary = _activeManifestFile + ".tmp";
+        File.WriteAllText(temporary, manifest);
+        File.Move(temporary, _activeManifestFile, true);
     }
 
     private List<University> FilterUniversitiesByCategory(List<University> schools)
