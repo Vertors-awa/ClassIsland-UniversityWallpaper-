@@ -69,7 +69,7 @@ public sealed class WallpaperTransitionService
             StartModelWarmup();
             var current = wallpaper.GetCurrentWallpaperPath();
             if (string.IsNullOrWhiteSpace(current) || !File.Exists(current))
-                return ApplyTargetOrRestore(wallpaper, targetPath);
+                return ApplyTargetOrRestore(wallpaper, targetPath, reverse);
 
             return await RunStaAsync(() => AnimateCore(wallpaper, current, targetPath, reverse)).ConfigureAwait(false);
         }
@@ -77,7 +77,7 @@ public sealed class WallpaperTransitionService
         {
             _logger.LogWarning(ex, "壁纸动画失败，将直接应用目标壁纸（仅在原壁纸备份已成功建立后）。");
             if (preparedForApply && wallpaper.ApplyTransitionFrame(targetPath)) return true;
-            if (preparedForApply)
+            if (preparedForApply && !reverse)
             {
                 var restored = wallpaper.Restore();
                 _logger.LogWarning("动画失败且目标壁纸无法应用；已尝试恢复原壁纸，恢复结果：{Restored}", restored);
@@ -163,11 +163,16 @@ public sealed class WallpaperTransitionService
         }
     }
 
-    private bool ApplyTargetOrRestore(WallpaperController wallpaper, string targetPath)
+    private bool ApplyTargetOrRestore(WallpaperController wallpaper, string targetPath, bool reverse)
     {
         if (wallpaper.ApplyTransitionFrame(targetPath)) return true;
-        var restored = wallpaper.Restore();
-        _logger.LogWarning("目标壁纸应用失败；已尝试恢复原壁纸，恢复结果：{Restored}", restored);
+        if (!reverse)
+        {
+            var restored = wallpaper.Restore();
+            _logger.LogWarning("目标壁纸应用失败；已尝试恢复原壁纸，恢复结果：{Restored}", restored);
+        }
+        // Reverse transitions are recovered by LessonWallpaperService, which also
+        // updates its state after the direct restore succeeds.
         return false;
     }
 
