@@ -8,6 +8,23 @@ using System.Windows.Media.Imaging;
 namespace ClassIsland.UniversityWallpaper.Services;
 
 /// <summary>从 Wikidata 获取中国大陆高校基本信息，从 Wikimedia Commons 获取有明确开放许可的校园照片。</summary>
+public sealed class CampusResourceRefreshReport
+{
+    public DateTime StartedAtUtc { get; init; } = DateTime.UtcNow;
+    public DateTime? CompletedAtUtc { get; set; }
+    public bool Succeeded { get; set; }
+    public string? FailureReason { get; set; }
+    public int UniversityCount { get; set; }
+    public int UniversitiesTried { get; set; }
+    public string? UniversityName { get; set; }
+    public string? ImageTitle { get; set; }
+    public string? ImageSource { get; set; }
+    public string? License { get; set; }
+    public string? Artist { get; set; }
+    public string? WallpaperPath { get; set; }
+    public bool MetadataSaved { get; set; }
+}
+
 public sealed class CampusContentService
 {
     private static readonly HttpClient Http = CreateClient();
@@ -17,6 +34,8 @@ public sealed class CampusContentService
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ClassIsland-UniversityWallpaper/0.2 (https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-)");
         return client;
     }
+
+    public CampusResourceRefreshReport LastRefreshReport { get; private set; } = new();
 
     private readonly string _configFolder;
     private readonly string _wallpapersFolder;
@@ -48,21 +67,35 @@ public sealed class CampusContentService
 
     public async Task<string?> RefreshAsync(CancellationToken cancellationToken)
     {
+        var report = new CampusResourceRefreshReport();
+        LastRefreshReport = report;
         try
         {
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
-            if (schools.Count == 0) return null;
+            report.UniversityCount = schools.Count;
+            if (schools.Count == 0)
+            {
+                report.FailureReason = "高校目录为空：请检查内置目录、远程目录及高校分类筛选设置。";
+                return null;
+            }
+
             var history = LoadHistory();
             var candidates = schools.Where(x => !history.Contains(x.Id)).ToList();
             if (candidates.Count == 0) { history.Clear(); candidates = schools; }
-            // Shuffle candidates so consecutive refreshes do not always show the same institution.
             candidates = candidates.OrderBy(_ => _random.Next()).ToList();
 
             foreach (var school in candidates.Take(40))
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                report.UniversitiesTried++;
                 var image = await FindLicensedImageAsync(school.Name, cancellationToken);
                 if (image is null) continue;
+                report.UniversityName = school.Name;
+                report.ImageTitle = image.Title;
+                report.ImageSource = image.SourcePage;
+                report.License = image.License;
+                report.Artist = image.Artist;
+
                 var imagePath = await CacheImageAsync(image, cancellationToken);
                 var resourceId = Guid.NewGuid().ToString("N");
                 var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}-{resourceId[..8]}.jpg");
@@ -71,8 +104,6 @@ public sealed class CampusContentService
                 var pendingMetadata = metadataPath + ".tmp";
                 try
                 {
-                    // Prepare both members before publishing either resource. The metadata is
-                    // published first; the wallpaper enumerator only accepts images with metadata.
                     ComposeWallpaper(imagePath, pendingImage, school, image);
                     var metadata = JsonSerializer.Serialize(new
                     {
@@ -90,6 +121,10 @@ public sealed class CampusContentService
                     File.Move(pendingImage, output);
                     history.Add(school.Id);
                     SaveHistory(history);
+                    report.Succeeded = true;
+                    report.MetadataSaved = File.Exists(metadataPath);
+                    report.WallpaperPath = output;
+                    report.CompletedAtUtc = DateTime.UtcNow;
                     return output;
                 }
                 finally
@@ -98,9 +133,18 @@ public sealed class CampusContentService
                     if (File.Exists(pendingMetadata)) File.Delete(pendingMetadata);
                 }
             }
+
+            report.FailureReason = $"已检查 {report.UniversitiesTried} 所高校（目录共 {report.UniversityCount} 所），但没有找到满足分辨率、相关性和开放许可要求的图片。";
         }
         catch (OperationCanceledException) { throw; }
-        catch { /* Offline and transient errors fall back to the existing wallpaper cache. */ }
+        catch (Exception ex)
+        {
+            report.FailureReason = $"{ex.GetType().Name}: {ex.Message}";
+        }
+        finally
+        {
+            report.CompletedAtUtc ??= DateTime.UtcNow;
+        }
         return null;
     }
 
