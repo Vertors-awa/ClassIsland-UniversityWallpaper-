@@ -44,6 +44,8 @@ public sealed class PluginSettingsData
     public int RefreshIntervalHours { get; set; } = 24;
     public DateTime? LastContentRefreshUtc { get; set; }
     public string PreferredLanguage { get; set; } = "zh";
+    // Disabled by default so a mainland-first install never waits on international endpoints.
+    public bool EnableInternationalSources { get; set; } = false;
     public List<SourceDefinition> Sources { get; set; } = new();
 }
 
