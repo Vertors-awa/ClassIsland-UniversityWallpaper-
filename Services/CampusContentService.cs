@@ -118,6 +118,7 @@ public sealed class CampusContentService
             var candidate = custom[0];
             return new LicensedImage(candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License, candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired);
         }
+        if (!_customSources.Settings.Data.EnableInternationalSources) return null;
         try
         {
         var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
