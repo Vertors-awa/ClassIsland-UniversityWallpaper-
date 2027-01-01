@@ -206,11 +206,19 @@ public sealed class CampusContentService
         if (!string.IsNullOrWhiteSpace(schoolName) &&
             value.Contains(schoolName, StringComparison.OrdinalIgnoreCase)) return true;
 
-        string[] universityEvidence =
+        string[] institutionEvidence =
         {
-            "大学", "学院", "高校", "研究生院", "本科生院", "校徽", "大学校园"
+            "大学", "学院", "高校", "研究生院", "本科生院"
         };
-        return universityEvidence.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase));
+        string[] campusEvidence =
+        {
+            "校园", "校门", "操场", "教学楼", "图书馆", "宿舍", "校区", "校史馆"
+        };
+
+        // Require both an institution-level marker and a campus-place marker.
+        // A vague title such as“学院纹理”or“操场”must not pass by itself.
+        return institutionEvidence.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase)) &&
+               campusEvidence.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase));
     }
 
     private static async Task<List<LicensedImage>> GetMonoRollImagesAsync(CancellationToken ct)
