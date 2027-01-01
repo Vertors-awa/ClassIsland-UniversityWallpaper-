@@ -13,18 +13,16 @@ public sealed class WallpaperController
     private const uint SpifUpdateIniFile = 0x01, SpifSendChange = 0x02;
     private const int MaxPath = 32768;
     private const string DesktopKey = @"Control Panel\Desktop";
-    private readonly string _wallpapersFolder, _backupFile, _backupImageBase;
+    private readonly string _wallpapersFolder, _backupFile, _backupImageBase, _activeManifestFile;
     private readonly ILogger _logger;
     public bool HasBackup => File.Exists(_backupFile);
-    public bool HasAvailableWallpaper => Directory.Exists(_wallpapersFolder) && Directory.EnumerateFiles(_wallpapersFolder).Any(IsCompleteWallpaperResource);
+    public bool HasAvailableWallpaper => GetLatestWallpaperPath() is not null;
     public bool IsLatestApplied
     {
         get
         {
             if (!OperatingSystem.IsWindows()) return false;
-            var latest = Directory.Exists(_wallpapersFolder)
-                ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsCompleteWallpaperResource).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
-                : null;
+            var latest = GetLatestWallpaperPath();
             if (latest is null) return false;
             var buffer = new StringBuilder(MaxPath);
             return SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0) &&
@@ -36,11 +34,49 @@ public sealed class WallpaperController
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
         _backupFile = Path.Combine(configFolder, "original-wallpaper.json");
         _backupImageBase = Path.Combine(configFolder, "original-wallpaper.backup");
+        _activeManifestFile = Path.Combine(_wallpapersFolder, "active-resource.json");
         _logger = logger; Directory.CreateDirectory(_wallpapersFolder);
     }
-    public string? GetLatestWallpaperPath() => Directory.Exists(_wallpapersFolder)
-        ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsCompleteWallpaperResource).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
-        : null;
+    public string? GetLatestWallpaperPath()
+    {
+        if (!Directory.Exists(_wallpapersFolder)) return null;
+        if (File.Exists(_activeManifestFile))
+        {
+            try
+            {
+                using var manifest = JsonDocument.Parse(File.ReadAllText(_activeManifestFile));
+                var root = manifest.RootElement;
+                var active = ReadManifestFile(root, "ActiveFileName");
+                if (IsUsableManifestResource(active)) return active;
+                var previous = ReadManifestFile(root, "PreviousFileName");
+                if (IsUsableManifestResource(previous)) return previous;
+                return null; // A manifest exists: never select an uncommitted newer/orphaned file.
+            }
+            catch
+            {
+                _logger.LogWarning("活动壁纸资源清单损坏；不自动提升未提交的缓存文件。");
+                return null;
+            }
+        }
+
+        // One-time compatibility fallback for installations created before the manifest existed.
+        return Directory.EnumerateFiles(_wallpapersFolder).Where(IsCompleteWallpaperResource)
+            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+    }
+
+    private string? ReadManifestFile(JsonElement root, string propertyName)
+    {
+        if (!root.TryGetProperty(propertyName, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        var fileName = value.GetString();
+        if (string.IsNullOrWhiteSpace(fileName) || !string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal))
+            return null;
+        return Path.Combine(_wallpapersFolder, fileName);
+    }
+
+    private static bool IsUsableManifestResource(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && File.Exists(path) &&
+        IsCompleteWallpaperResource(path) && new FileInfo(path).Length > 0;
 
     public string? GetCurrentWallpaperPath()
     {
