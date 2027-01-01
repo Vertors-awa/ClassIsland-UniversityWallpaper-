@@ -22,6 +22,7 @@ public sealed class SettingsPage : SettingsPageBase
     {
         _service = service;
         _settings = settings;
+        _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900 };
         root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
         root.Children.Add(new TextBlock
@@ -71,7 +72,6 @@ public sealed class SettingsPage : SettingsPageBase
             _status.Text = ok ? "已关闭测试壁纸并恢复原壁纸；下一个课程状态变化时恢复自动管理。" : "未能恢复原壁纸；请检查日志与备份文件。";
         };
         actions.Children.Add(on); actions.Children.Add(off); root.Children.Add(actions);
-        _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         root.Children.Add(_status);
 
         root.Children.Add(new TextBlock { Text = "图片来源管理", FontSize = 18, FontWeight = FontWeight.SemiBold });
