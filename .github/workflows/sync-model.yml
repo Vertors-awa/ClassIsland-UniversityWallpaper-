@@ -4,14 +4,14 @@ on:
   schedule:
     - cron: "20 2 * * 1"
   push:
-    branches: [ main ]
+    branches: [ main, feature/complete-wallpaper-controls ]
     paths:
       - ".github/workflows/sync-model.yml"
       - ".github/scripts/sync_u2netp.py"
 permissions:
   contents: write
 concurrency:
-  group: sync-u2netp-model
+  group: sync-u2netp-model-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   sync-model:
@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.ref_name }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
@@ -39,7 +39,7 @@ jobs:
             exit 0
           fi
           git commit -m "chore(model): sync verified U2-NetP weights and manifest"
-          git push origin HEAD:main
+          git push origin "HEAD:${GITHUB_REF_NAME}"
           # Invalidate jsDelivr's immutable-looking branch cache after publishing new bytes.
           curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@main/Data/Models/u2netp.onnx" || true
           curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@main/Data/remote-config.json" || true
