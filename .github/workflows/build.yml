@@ -52,10 +52,10 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
           try {
             $names = @($zip.Entries | ForEach-Object FullName)
-            foreach ($required in @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "README.md")) {
+            foreach ($required in @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "README.md", "Data/universities.json")) {
               if ($names -notcontains $required) { throw "$required missing from cipx." }
             }
-            if ($names.Count -ne 4) { throw "Unexpected dependency or runtime files in lean package: $($names -join ', ')" }
+            if ($names.Count -ne 5) { throw "Unexpected dependency or runtime files in lean package: $($names -join ', ')" }
             Write-Host "Verified lean cipx: $($package.Length) bytes"
           } finally { $zip.Dispose() }
       - uses: actions/upload-artifact@v4
