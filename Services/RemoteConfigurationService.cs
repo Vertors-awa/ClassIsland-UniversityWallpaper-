@@ -168,10 +168,24 @@ public sealed class RemoteConfigurationService : BackgroundService
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                failures.Add($"{new Uri(source.Url).Host}: {ex.GetType().Name}: {ex.Message}");
+                failures.Add($"{new Uri(source.Url).Host}: {DescribeException(ex)}");
             }
         }
         throw new AggregateException("所有远程配置下载入口均失败：" + string.Join(" | ", failures));
+    }
+
+    private static string DescribeException(Exception ex)
+    {
+        var parts = new List<string>();
+        for (var current = ex; current is not null; current = current.InnerException!)
+        {
+            var detail = current.Message;
+            if (current is HttpRequestException http && http.StatusCode is not null)
+                detail += $"（HTTP {(int)http.StatusCode}）";
+            parts.Add($"{current.GetType().Name}: {detail}");
+            if (current.InnerException is null) break;
+        }
+        return string.Join(" → ", parts);
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
