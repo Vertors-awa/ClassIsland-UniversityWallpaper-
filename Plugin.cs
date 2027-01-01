@@ -1,3 +1,4 @@
+using System.IO;
 using ClassIsland.Core.Abstractions;
 using ClassIsland.Core.Attributes;
 using ClassIsland.UniversityWallpaper.Services;

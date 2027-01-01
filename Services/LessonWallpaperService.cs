@@ -1,3 +1,6 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using ClassIsland.Core.Abstractions.Services;
 using ClassIsland.Shared.Enums;
 using Microsoft.Extensions.Hosting;
@@ -5,7 +8,6 @@ using Microsoft.Extensions.Logging;
 namespace ClassIsland.UniversityWallpaper.Services;
 public sealed class LessonWallpaperService : IHostedService
 {
-    private static readonly TimeSpan PrepareThreshold = TimeSpan.FromSeconds(60);
     private readonly ILessonsService _lessons;
     private readonly ILogger<LessonWallpaperService> _logger;
     private readonly WallpaperController _wallpaper;
@@ -30,6 +32,7 @@ public sealed class LessonWallpaperService : IHostedService
         // 不在进程退出时恢复，放学后的壁纸持续到次日准备上课。
         return Task.CompletedTask;
     }
+    private TimeSpan PrepareThreshold => TimeSpan.FromSeconds(_lessons.NextClassSubject.IsOutDoor ? 600 : 60);
     private void OnTimerTick(object? sender, EventArgs e)
     {
         if ((_lessons.CurrentState is TimeState.Breaking or TimeState.None) &&
