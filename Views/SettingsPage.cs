@@ -224,7 +224,7 @@ public sealed class SettingsPage : SettingsPageBase
                     var applyText = _service.LastRefreshWasApplied switch
                     {
                         true => "已应用：新校园壁纸已完成动画切换。",
-                        false => "未应用：资源已缓存，但壁纸切换失败；当前桌面壁纸保持不变。",
+                        false => "未能确认应用：资源已缓存，但壁纸切换未成功；插件已尝试恢复原壁纸，请检查当前桌面与日志。",
                         null => "仅缓存：资源已保存，但当前课程状态/全局开关不允许切换；将在允许展示时使用。"
                     };
                     pullResult.Text =
