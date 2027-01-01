@@ -20,11 +20,29 @@ public sealed class PluginSettings
             }
             catch { }
         }
+        // Migrate existing installations that already fetched campus resources before
+        // the explicit first-pull gate was introduced.
+        if (!Data.InitialResourcePullCompleted &&
+            (Data.LastContentRefreshUtc is not null || HasExistingPairedWallpaper(configFolder)))
+        {
+            Data.InitialResourcePullCompleted = true;
+            Save();
+        }
+
         Data.Sources ??= new List<SourceDefinition>();
         if (Data.Sources.Count == 0)
         {
             Data.Sources.Add(new SourceDefinition { Name = "Wikimedia Commons（可选）", Kind = "builtin", Endpoint = "https://commons.wikimedia.org/w/api.php", Enabled = false, IsBuiltIn = true, Order = 100 });
         }
+    }
+
+    private static bool HasExistingPairedWallpaper(string configFolder)
+    {
+        var folder = Path.Combine(configFolder, "Wallpapers");
+        if (!Directory.Exists(folder)) return false;
+        return Directory.EnumerateFiles(folder).Any(path =>
+            Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp" &&
+            File.Exists(Path.ChangeExtension(path, ".source.json")));
     }
 
     public string ConfigFolder { get; }
