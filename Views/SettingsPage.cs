@@ -193,6 +193,18 @@ public sealed class SettingsPage : SettingsPageBase
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         };
         root.Children.Add(resourceDescription);
+        var lastSuccess = new TextBlock
+        {
+            Text = _settings.Data.LastContentRefreshUtc is DateTime last
+                ? $"最近成功拉取：{last.ToLocalTime():yyyy-MM-dd HH:mm:ss}"
+                : "最近成功拉取：暂无记录",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.72
+        };
+        var pullResult = new TextBlock
+        {
+            Text = "手动拉取结果将在此处显示，包括高校资料、图片、介绍/署名、缓存及应用状态。",
+            TextWrapping = TextWrapping.Wrap
+        };
         var refresh = new Button
         {
             Content = _settings.Data.InitialResourcePullCompleted ? "立即手动更新壁纸与介绍" : "首次手动拉取壁纸与介绍",
@@ -201,25 +213,62 @@ public sealed class SettingsPage : SettingsPageBase
         refresh.Click += async (_, _) =>
         {
             refresh.IsEnabled = false;
-            _status.Text = "正在获取校园图片、介绍文字及来源许可信息…";
+            _status.Text = "正在获取高校目录、校园图片、介绍文字及来源许可信息…";
+            pullResult.Text = "正在拉取。完成前不会替换当前可用壁纸。";
             try
             {
                 var ok = await _service.RefreshContentAsync(userInitiated: true);
+                var report = _service.LastRefreshReport;
                 if (ok)
                 {
-                    _status.Text = "资源已完整拉取并缓存。壁纸与介绍文字作为同一版本管理；切换仅在课程状态允许时进行。后续更新将在后台静默执行。";
+                    var applyText = _service.LastRefreshWasApplied switch
+                    {
+                        true => "已应用：新校园壁纸已完成动画切换。",
+                        false => "未应用：资源已缓存，但壁纸切换失败；当前桌面壁纸保持不变。",
+                        null => "仅缓存：资源已保存，但当前课程状态/全局开关不允许切换；将在允许展示时使用。"
+                    };
+                    pullResult.Text =
+                        $"结果：成功\n" +
+                        $"高校：{report.UniversityName ?? "未记录"}\n" +
+                        $"所在地：{report.UniversityLocation ?? "未提供"}\n" +
+                        $"简介：{report.UniversityDescription ?? "未提供"}\n" +
+                        $"图片：{report.ImageTitle ?? "已生成壁纸图片"}\n" +
+                        $"来源页面：{report.ImageSource ?? "未提供"}\n" +
+                        $"许可：{report.License ?? "未提供"}\n" +
+                        $"作者/署名：{report.Artist ?? "未提供"}\n" +
+                        $"介绍元数据：{(report.MetadataSaved ? "已保存" : "未确认")}\n" +
+                        $"资源缓存：已保存完整壁纸与配套介绍\n" +
+                        applyText;
+                    _status.Text = "拉取成功。壁纸图片与介绍文字已作为同一资源版本缓存。";
                     resourceDescription.Text = "资源已完成首次拉取。此后插件会按刷新间隔在后台静默更新壁纸与配套介绍；只有完整生成并保存新版本后才会切换，失败时保留当前可用版本。";
                     refresh.Content = "立即手动更新壁纸与介绍";
+                    lastSuccess.Text = $"最近成功拉取：{DateTime.Now:yyyy-MM-dd HH:mm:ss}";
                 }
                 else
                 {
-                    _status.Text = "拉取失败或当前网络不可用；未替换现有资源。请检查图片来源、网络连接及 ClassIsland 日志。";
+                    var cacheText = _service.HasUsableCachedWallpaper
+                        ? "旧版本仍可用，已保留；当前壁纸不会被本次失败操作替换。"
+                        : "当前没有可用的旧版校园壁纸缓存。";
+                    pullResult.Text =
+                        $"结果：失败\n" +
+                        $"原因：{report.FailureReason ?? "未找到满足要求的完整资源。"}\n" +
+                        $"高校目录：{report.UniversityCount} 所\n" +
+                        $"已尝试高校：{report.UniversitiesTried} 所\n" +
+                        cacheText;
+                    _status.Text = "拉取失败。首次拉取尚未完成，后台静默更新不会因此启用。";
                 }
             }
-            catch (Exception ex) { _status.Text = "资源拉取失败：" + ex.Message; }
+            catch (Exception ex)
+            {
+                pullResult.Text = $"结果：异常\n原因：{ex.GetType().Name}: {ex.Message}\n" +
+                    (_service.HasUsableCachedWallpaper ? "旧版缓存仍保留。" : "暂无可用旧版校园壁纸缓存。");
+                _status.Text = "资源拉取过程中发生异常；请检查 ClassIsland 日志。";
+            }
             finally { refresh.IsEnabled = true; }
         };
         root.Children.Add(refresh);
+        root.Children.Add(pullResult);
+        root.Children.Add(lastSuccess);
         Content = new ScrollViewer { Content = root };
     }
 
