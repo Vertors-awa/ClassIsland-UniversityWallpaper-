@@ -10,7 +10,7 @@
 - 图片源与高校目录解耦。用户可配置国内可访问的高校官网、RSS/Atom 或 JSON API；自定义来源不依赖 Wikidata。
 - 校园图片刷新会遍历当前筛选后的完整高校目录，不再只随机尝试前 40 所；单所学校的图片下载或生成失败会记录原因并继续尝试其他学校，不会中止整轮刷新。 同一高校的某张图片下载或分辨率校验失败时，还会排除该 URL 并继续尝试同校的其他候选来源。
 - Wikimedia Commons 图片检索作为可选补充，不是首次启动前置条件。
-- 用户启用“国际图片来源”后，除 Wikimedia Commons 外，还会查询 Openverse 的 CC BY、CC BY-SA、CC0 摄影图片索引；只接受有作者/来源页面、分辨率至少 1200×675、横向宽高比不低于 1.2，且标题/标签同时能证明高校机构与校园场景的候选。Openverse 不作为大陆网络可达性保证，也不会在国际来源关闭时访问。
+- 用户启用“国际图片来源”后，除 Wikimedia Commons 外，还会查询 Openverse 的 CC BY、CC BY-SA、CC0 摄影图片索引；只接受有作者/来源页面、至少 320×180 且标题/标签同时能证明高校机构与校园场景的候选；不再因固定 1200×675 门槛或横向比例直接淘汰图片。Openverse 不作为大陆网络可达性保证，也不会在国际来源关闭时访问。
 - 图片筛选仅接受可识别的 CC BY、CC BY-SA、CC0 或公有领域许可；CC BY/CC BY-SA 图片必须有作者信息。网页级版权声明不能自动证明其中每张图片均有相同许可。
 - 首次使用由用户在设置页手动拉取一次校园壁纸与介绍文字；首次拉取成功后才启用后台静默更新。此后按刷新间隔自动获取新资源，不弹窗、不打断使用；更新失败保留现有可用版本。
 - 手动拉取后显示结构化结果：高校名称/所在地/简介、图片标题与来源、许可/作者署名、元数据保存状态，以及新资源是已应用还是仅缓存；失败时显示失败原因、尝试数量和旧缓存保留状态，并展示最近一次成功拉取时间。失败不会推进成功刷新时间，也不会错误启用首次拉取门槛。
@@ -129,7 +129,7 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 - 省级招考来源沿用 `Data/provincial-admissions.json` 的 31 个省级入口，分批扫描；保留学校目录页来源链路，仅从当前学校名称附近的图片上下文提取候选，避免将同页其它院校图片错配。
 - 高校官方主页/招生页图片的默认用途为用户本机个人、非商业壁纸缓存，不上传、不再分发；设置页可单独关闭。来源页面、原图 URL、学校和来源机构会写入配套元数据。
 - 若页面明确声明禁止下载、禁止转载或未经许可不得使用，则跳过。此开关不代表图片取得了可向公众再分发的开放许可，也不改变来源网站条款；用户应遵守适用法律及站点声明。
-- 图片仍需通过校园场景标题/上下文筛选、下载安全检查、有效图像解码及至少 1200×675 分辨率校验。未通过时继续尝试该校其它图片候选，旧活动壁纸不被替换。
+- 图片仍需通过校园场景标题/上下文筛选、下载安全检查和有效图像解码；最低有效尺寸调整为 320×180，随后按原图像素尺寸、宽高比和文字内容自动裁切/缩放排版。未通过时继续尝试该校其它图片候选，旧活动壁纸不被替换。
 - 官方页面 HTML 缓存 1 小时；单个站点超时后进入 30 分钟冷却，避免多校目录造成重复等待。页面请求使用 DNS 固定目标 IP、TLS 正常校验及现有安全 HTTP 限制。
 - 大陆网络可达性需以用户实际网络实测为准；检索引擎能索引页面不等于目标设备可以直接访问页面或图片 CDN。
 
@@ -141,3 +141,14 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 - The crawler loads these pages before generic sources and keeps each page associated with its university. Only same-host or official subdomain pages are accepted; external unrelated domains are not allowed.
 - The source directory is additive: missing pages remain pending and can be filled in later. Search-result discovery is not equivalent to successful download; every image still passes campus-context, file decoding, minimum-resolution, network safety and local personal-use checks.
 - The first search pass intentionally excludes unrelated affiliated-campus content when it cannot be reliably attributed to the main university.
+
+
+## Steam++ Hosts 模式与并发图片采集（2027-01-01）
+
+- Steam++（Watt Toolkit）Hosts 模式会将被加速域名写入 Windows Hosts 并指向本机反向代理。网络层仅对 Hosts 文件中 Steam++ / Watt Toolkit 标记管理区内的精确域名，允许其解析到回环地址；普通域名仍必须解析到公网地址，重定向逐跳校验，TLS 证书验证不关闭。
+- Hosts 代理地址允许条件只作用于连接目标；HTTP 请求仍使用原始 HTTPS 域名、SNI 和证书主机名，代理证书必须由系统信任链正常验证。不会无条件放行 127.0.0.1，也不会接受任意本地或内网目标。
+- 自定义 RSS/Atom、JSON 和网站来源按用户排序并发扫描，最多 4 个来源同时请求；会收集所有启用来源的候选，不再在第一个来源返回图片后停止。
+- 高校官网、所有启用的自定义来源及 MonoRoll 同时发现候选，图片下载和解码验证最多 4 路并发；成功候选保留在本地缓存，优先级顺序决定当前壁纸采用哪一张。
+- 图片分辨率不再固定要求 1200×675 或固定横向比例。低于 320×180 的无效小图仍会跳过；其余图片按原图分辨率、比例及文字长度自适应裁切和文字字号。
+- 高校介绍使用“学校概况、办学与发展、高校类别、所在地、官方资料”等百科式分段布局。合并目录时优先保留更完整的简介；只展示已采集到的事实字段，不凭空补写建校年份、院系或排名。
+- U²-NetP 分割失败时记录模型文件、SHA-256 和蒙版占比等诊断，避免把模型未就绪、模型损坏和无有效主体蒙版混为同一种普通淡化。
