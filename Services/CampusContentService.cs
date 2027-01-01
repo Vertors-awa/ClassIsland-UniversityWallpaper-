@@ -24,6 +24,13 @@ public sealed class CampusContentService
     private readonly string _historyFile;
     private readonly Random _random = new();
     private readonly CustomImageSourceService _customSources;
+    private static readonly SemaphoreSlim MonoRollGate = new(1, 1);
+    private static List<LicensedImage>? _monoRollCache;
+    private static DateTime _monoRollCacheExpiresUtc;
+    private static readonly Uri MonoRollPage = new("https://thisis.host/monoroll/");
+    private static readonly Uri MonoRollModule = new("https://exam.thisis.host/monoroll.js");
+    private static readonly Uri MonoRollGallery = new("https://exam.thisis.host/config/gallery.js");
+    private static readonly Uri MonoRollLicense = new("https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh");
 
 
     public CampusContentService(string configFolder, CustomImageSourceService customSources)
@@ -118,6 +125,13 @@ public sealed class CampusContentService
             var candidate = custom[0];
             return new LicensedImage(candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License, candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired);
         }
+
+        // MonoRoll is a mainland-oriented supplementary gallery. Only positively identified
+        // university-related titles pass; ambiguous and explicitly non-university items are discarded
+        // before any image bytes are downloaded or cached.
+        var monoRollImage = await FindMonoRollImageAsync(schoolName, cancellationToken);
+        if (monoRollImage is not null) return monoRollImage;
+
         if (!_customSources.Settings.Data.EnableInternationalSources) return null;
         try
         {
@@ -164,6 +178,95 @@ public sealed class CampusContentService
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { /* Wikimedia is optional; continue with other schools and cached wallpapers. */ }
         return null;
+    }
+
+    private async Task<LicensedImage?> FindMonoRollImageAsync(string schoolName, CancellationToken ct)
+    {
+        var images = await GetMonoRollImagesAsync(ct);
+        if (images.Count == 0) return null;
+        var candidates = images.Where(image => IsUniversityPhotoCandidate(image.Title, schoolName)).ToList();
+        if (candidates.Count == 0) return null;
+        return candidates[_random.Next(candidates.Count)];
+    }
+
+    private static bool IsUniversityPhotoCandidate(string title, string schoolName)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return false;
+        var value = title.Trim();
+
+        // Explicitly reject known primary/secondary-school, tutoring and exam-only contexts.
+        string[] rejected =
+        {
+            "小学", "中学", "初中", "高中", "职高", "中职", "幼儿园",
+            "培训班", "补习班", "辅导班", "考场", "课桌", "书桌", "作业本"
+        };
+        if (rejected.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase))) return false;
+
+        // Generic words such as 校门、操场、教学楼 are not sufficient to prove university identity.
+        if (!string.IsNullOrWhiteSpace(schoolName) &&
+            value.Contains(schoolName, StringComparison.OrdinalIgnoreCase)) return true;
+
+        string[] universityEvidence =
+        {
+            "大学", "学院", "高校", "研究生院", "本科生院", "校徽", "大学校园"
+        };
+        return universityEvidence.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static async Task<List<LicensedImage>> GetMonoRollImagesAsync(CancellationToken ct)
+    {
+        await MonoRollGate.WaitAsync(ct);
+        try
+        {
+            if (_monoRollCache is not null && DateTime.UtcNow < _monoRollCacheExpiresUtc)
+                return _monoRollCache;
+
+            // Verify the upstream module still describes the documented data format before parsing it.
+            var module = await Http.GetStringAsync(MonoRollModule, ct);
+            if (!module.Contains("galleryCollections", StringComparison.Ordinal) ||
+                !module.Contains("https://ooo.0x0.ooo/202", StringComparison.Ordinal))
+                return _monoRollCache = new List<LicensedImage>();
+
+            var gallery = await Http.GetStringAsync(MonoRollGallery, ct);
+            var matches = System.Text.RegularExpressions.Regex.Matches(
+                gallery,
+                @"\[\s*""(?<author>(?:\\.|[^""])*)""\s*,\s*""(?<name>(?:\\.|[^""])*)""\s*,\s*""(?<path>(?:\\.|[^""])*)""\s*\]");
+            var parsed = new List<LicensedImage>();
+            foreach (System.Text.RegularExpressions.Match match in matches)
+            {
+                var author = System.Text.RegularExpressions.Regex.Unescape(match.Groups["author"].Value);
+                var name = System.Text.RegularExpressions.Regex.Unescape(match.Groups["name"].Value);
+                var path = System.Text.RegularExpressions.Regex.Unescape(match.Groups["path"].Value);
+                if (string.IsNullOrWhiteSpace(author) || string.IsNullOrWhiteSpace(name) ||
+                    !System.Text.RegularExpressions.Regex.IsMatch(path, @"^2/\d{2}/\d{2}/[A-Za-z0-9]+$"))
+                    continue;
+
+                var imageUrl = "https://ooo.0x0.ooo/202" + path + ".jpg";
+                parsed.Add(new LicensedImage(
+                    name,
+                    imageUrl,
+                    MonoRollPage.ToString(),
+                    "CC BY-NC-SA 4.0",
+                    MonoRollLicense.ToString(),
+                    author,
+                    $"《{name}》由 {author} 摄影，来自一卷图库（MonoRoll）。",
+                    "true"));
+            }
+
+            _monoRollCache = parsed
+                .GroupBy(x => x.DownloadUrl, StringComparer.OrdinalIgnoreCase)
+                .Select(x => x.First())
+                .ToList();
+            _monoRollCacheExpiresUtc = DateTime.UtcNow.AddHours(12);
+            return _monoRollCache;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch
+        {
+            // Mainland network restrictions or upstream outages must not block cached wallpapers.
+            return _monoRollCache ?? new List<LicensedImage>();
+        }
+        finally { MonoRollGate.Release(); }
     }
 
     private async Task<string> CacheImageAsync(LicensedImage image, CancellationToken ct)
