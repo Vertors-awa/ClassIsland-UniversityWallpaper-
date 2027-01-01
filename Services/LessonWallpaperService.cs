@@ -1,66 +1,239 @@
 using System;
+using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using ClassIsland.Core.Abstractions.Services;
 using ClassIsland.Shared.Enums;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+
 namespace ClassIsland.UniversityWallpaper.Services;
+
 public sealed class LessonWallpaperService : IHostedService
 {
+    private static readonly Guid ClassNotificationProviderId = Guid.Parse("08F0D9C3-C770-4093-A3D0-02F3D90C24BC");
     private readonly ILessonsService _lessons;
+    private readonly INotificationHostService _notifications;
     private readonly ILogger<LessonWallpaperService> _logger;
     private readonly WallpaperController _wallpaper;
+    private readonly CampusContentService _content;
+    private readonly PluginSettings _settings;
     private bool _showingPluginWallpaper;
-    public LessonWallpaperService(ILessonsService lessons, PluginOptions options, ILogger<LessonWallpaperService> logger)
+    private bool _testMode;
+    private bool _suppressUntilNextStateChange;
+    private Task? _initialRefresh;
+
+    public LessonWallpaperService(
+        ILessonsService lessons,
+        INotificationHostService notifications,
+        PluginOptions options,
+        PluginSettings settings,
+        CampusContentService content,
+        ILogger<LessonWallpaperService> logger)
     {
-        _lessons = lessons; _logger = logger;
+        _lessons = lessons;
+        _notifications = notifications;
+        _logger = logger;
+        _settings = settings;
+        _content = content;
         _wallpaper = new WallpaperController(options.ConfigFolder, logger);
     }
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _lessons.PostMainTimerTicked += OnTimerTick;
         _lessons.CurrentTimeStateChanged += OnStateChanged;
+        _showingPluginWallpaper = _wallpaper.HasBackup;
         Synchronize();
+        _initialRefresh = RefreshContentAsync();
         _logger.LogInformation("大学校园动态壁纸已启动。");
         return Task.CompletedTask;
     }
+
     public Task StopAsync(CancellationToken cancellationToken)
     {
         _lessons.PostMainTimerTicked -= OnTimerTick;
         _lessons.CurrentTimeStateChanged -= OnStateChanged;
-        // 不在进程退出时恢复，放学后的壁纸持续到次日准备上课。
+        // 保留当前壁纸与原壁纸备份，避免 ClassIsland 退出时产生意外闪回。
         return Task.CompletedTask;
     }
-    private TimeSpan PrepareThreshold => TimeSpan.FromSeconds(_lessons.NextClassSubject.IsOutDoor ? 600 : 60);
+
+    public bool StartTest()
+    {
+        if (!_settings.Data.AutomaticWallpaperEnabled || MustRestoreNow()) return false;
+        _suppressUntilNextStateChange = false;
+        _testMode = true;
+        return ApplyLatest();
+    }
+
+    public bool StopTest()
+    {
+        _testMode = false;
+        _suppressUntilNextStateChange = true;
+        return RestoreOriginal();
+    }
+
+    public void SetAutomaticEnabled(bool enabled)
+    {
+        _settings.Data.AutomaticWallpaperEnabled = enabled;
+        _settings.Save();
+        if (!enabled)
+        {
+            _testMode = false;
+            _suppressUntilNextStateChange = true;
+            RestoreOriginal();
+        }
+        else
+        {
+            _suppressUntilNextStateChange = false;
+            Synchronize();
+        }
+    }
+
+    public async Task<bool> RefreshContentAsync()
+    {
+        var path = await _content.RefreshAsync(CancellationToken.None);
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            _logger.LogInformation("已生成新的高校壁纸：{Path}", path);
+            return true;
+        }
+        _logger.LogWarning("在线获取高校资料或合规图片失败；将使用已有缓存。");
+        return false;
+    }
+
     private void OnTimerTick(object? sender, EventArgs e)
     {
-        if ((_lessons.CurrentState is TimeState.Breaking or TimeState.None) &&
-            _lessons.OnClassLeftTime > TimeSpan.Zero && _lessons.OnClassLeftTime <= PrepareThreshold)
-            RestoreOriginal();
+        if (MustRestoreForPrepare()) RestoreOriginal();
     }
-    private void OnStateChanged(object? sender, EventArgs e) => Synchronize();
+
+    private void OnStateChanged(object? sender, EventArgs e)
+    {
+        _suppressUntilNextStateChange = false;
+        Synchronize();
+    }
+
     private void Synchronize()
     {
+        if (!_settings.Data.AutomaticWallpaperEnabled) { RestoreOriginal(); return; }
         switch (_lessons.CurrentState)
         {
-            case TimeState.OnClass: RestoreOriginal(); break;
+            case TimeState.OnClass:
+                _testMode = false;
+                RestoreOriginal();
+                break;
             case TimeState.Breaking:
-            case TimeState.AfterSchool: ApplyLatest(); break;
+            case TimeState.AfterSchool:
+                if (!_suppressUntilNextStateChange && !MustRestoreForPrepare()) ApplyLatest();
+                break;
             case TimeState.None:
-                if (_lessons.OnClassLeftTime > TimeSpan.Zero && _lessons.OnClassLeftTime <= PrepareThreshold)
-                    RestoreOriginal();
+                if (MustRestoreForPrepare()) RestoreOriginal();
                 break;
         }
     }
-    private void ApplyLatest()
+
+    private bool MustRestoreNow() => _lessons.CurrentState == TimeState.OnClass || MustRestoreForPrepare();
+
+    private bool MustRestoreForPrepare()
     {
-        if (_showingPluginWallpaper) return;
-        if (_wallpaper.ApplyLatest()) _showingPluginWallpaper = true;
+        if (_lessons.CurrentState is not (TimeState.Breaking or TimeState.None)) return false;
+        var (enabled, seconds) = GetEffectivePrepareSettings();
+        return enabled && seconds > 0 && _lessons.OnClassLeftTime > TimeSpan.Zero &&
+               _lessons.OnClassLeftTime <= TimeSpan.FromSeconds(seconds);
     }
-    private void RestoreOriginal()
+
+    /// <summary>
+    /// 镜像 ClassIsland 上下课提醒提供方的生效规则：先取科目、时间点、课表、时间表附加设置；
+    /// 启用附加设置时优先使用附加值，否则使用提醒提供方全局的室内/室外提前量。
+    /// </summary>
+    private (bool Enabled, int Seconds) GetEffectivePrepareSettings()
     {
-        if (!_showingPluginWallpaper && !_wallpaper.HasBackup) return;
-        if (_wallpaper.Restore()) _showingPluginWallpaper = false;
+        try
+        {
+            var baseSettings = _notifications.GetNotificationProviderSettings<object>(ClassNotificationProviderId);
+            var attached = GetNextAttachedSettings();
+            var attachedEnabled = ReadBool(attached, "IsAttachSettingsEnabled", false);
+            var effective = attachedEnabled ? attached : baseSettings;
+            var enabled = ReadBool(effective, "IsClassOnPreparingNotificationEnabled",
+                ReadBool(baseSettings, "IsClassOnPreparingNotificationEnabled", true));
+
+            var attachedSeconds = attachedEnabled ? ReadNullableInt(attached, "ClassPreparingDeltaTime") : null;
+            var seconds = attachedSeconds ??
+                (_lessons.NextClassSubject.IsOutDoor
+                    ? ReadInt(baseSettings, "OutDoorClassPreparingDeltaTime", 600)
+                    : ReadInt(baseSettings, "InDoorClassPreparingDeltaTime", 60));
+            return (enabled, Math.Clamp(seconds, 0, 3600));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取 ClassIsland 准备上课提醒配置失败；本轮不按猜测阈值提前恢复。");
+            return (false, 0);
+        }
+    }
+
+    private object? GetNextAttachedSettings()
+    {
+        var attachedType = AppDomain.CurrentDomain.GetAssemblies()
+            .Select(a => a.GetType("ClassIsland.Shared.Models.Profile.ClassNotificationAttachedSettings", false))
+            .FirstOrDefault(t => t is not null);
+        if (attachedType is null) return null;
+
+        var method = typeof(IAttachedSettingsHostService).GetMethods(BindingFlags.Public | BindingFlags.Static)
+            .FirstOrDefault(m => m.Name == "GetAttachedSettingsByPriority" && m.IsGenericMethodDefinition);
+        if (method is null) return null;
+        var closed = method.MakeGenericMethod(attachedType);
+        return closed.Invoke(null, new object?[]
+        {
+            ClassNotificationProviderId,
+            _lessons.NextClassSubject,
+            _lessons.NextClassTimeLayoutItem,
+            _lessons.CurrentClassPlan,
+            _lessons.CurrentClassPlan?.TimeLayout
+        });
+    }
+
+    private static bool ReadBool(object? source, string property, bool fallback) =>
+        source?.GetType().GetProperty(property)?.GetValue(source) is bool value ? value : fallback;
+
+    private static int ReadInt(object? source, string property, int fallback) =>
+        source?.GetType().GetProperty(property)?.GetValue(source) is int value ? value : fallback;
+
+    private static int? ReadNullableInt(object? source, string property)
+    {
+        var value = source?.GetType().GetProperty(property)?.GetValue(source);
+        return value is int number ? number : null;
+    }
+
+    private bool ApplyLatest()
+    {
+        if (_showingPluginWallpaper) return true;
+        if (_wallpaper.ApplyLatest())
+        {
+            _showingPluginWallpaper = true;
+            return true;
+        }
+        _ = RefreshAndApplyAsync();
+        return false;
+    }
+
+    private async Task RefreshAndApplyAsync()
+    {
+        if (await RefreshContentAsync() && _settings.Data.AutomaticWallpaperEnabled &&
+            !_suppressUntilNextStateChange && !MustRestoreNow())
+        {
+            if (_wallpaper.ApplyLatest()) _showingPluginWallpaper = true;
+        }
+    }
+
+    private bool RestoreOriginal()
+    {
+        if (!_showingPluginWallpaper && !_wallpaper.HasBackup) return true;
+        if (_wallpaper.Restore())
+        {
+            _showingPluginWallpaper = false;
+            return true;
+        }
+        return false;
     }
 }
