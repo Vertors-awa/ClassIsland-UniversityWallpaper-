@@ -103,10 +103,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.bit.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xyw.bit.edu.cn/jrmx/xyfg/index.htm"
+      ]
     },
     {
       "id": "key-008",
@@ -183,10 +186,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.bucm.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xyh.bucm.edu.cn/xyh/article/1843"
+      ]
     },
     {
       "id": "key-014",
@@ -223,10 +229,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.cuc.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://gonghui.cuc.edu.cn/2020/0107/c1475a164890/page.htm",
+        "https://xiaoyou.cuc.edu.cn/_s205/main.psp"
+      ]
     },
     {
       "id": "key-017",
@@ -235,10 +245,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.cufe.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://iec.cufe.edu.cn/zxgk/xyjg.htm"
+      ]
     },
     {
       "id": "key-018",
@@ -247,10 +260,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.uibe.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://hjc.uibe.edu.cn/tpxw/xyfg/index.htm"
+      ]
     },
     {
       "id": "key-019",
@@ -324,10 +340,11 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.nankai.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-homepage-verified-image-page-pending",
+      "officialImagePages": []
     },
     {
       "id": "key-025",
@@ -439,10 +456,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.neu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.neu.edu.cn/info/1081/7841.htm"
+      ]
     },
     {
       "id": "key-033",
@@ -723,10 +743,15 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.seu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://smse.seu.edu.cn/_t637/xyfg/listm.htm",
+        "https://gw.seu.edu.cn/2016/0704/c15711a163141/page.htm",
+        "https://splgwh.seu.edu.cn/xyfg/list.htm"
+      ]
     },
     {
       "id": "key-054",
@@ -759,10 +784,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.cumt.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xhxyh.cumt.edu.cn/17128/list.htm"
+      ]
     },
     {
       "id": "key-057",
@@ -920,10 +948,15 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.fzu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://zsks.fzu.edu.cn/info/1006/1167.htm",
+        "https://news.fzu.edu.cn/info/1031/18456.htm",
+        "https://stuic.fzu.edu.cn/info/1053/1783.htm"
+      ]
     },
     {
       "id": "key-068",
@@ -1164,10 +1197,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.jnu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://shsy.jnu.edu.cn/40943/list.htm",
+        "https://xxs.jnu.edu.cn/xyfg/list.htm"
+      ]
     },
     {
       "id": "key-086",
@@ -1232,10 +1269,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.scu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xcb.scu.edu.cn/xczy/xyfj/1.htm"
+      ]
     },
     {
       "id": "key-091",
@@ -1337,10 +1377,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.gzu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://tci.gzu.edu.cn/tbtp/list.htm",
+        "https://dpo.gzu.edu.cn/1301/list.htm"
+      ]
     },
     {
       "id": "key-098",
@@ -1389,10 +1433,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.xjtu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.xjtu.edu.cn/xxfw/xyfw.htm"
+      ]
     },
     {
       "id": "key-102",
@@ -1414,10 +1461,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.xidian.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.xidian.edu.cn/xxgk/xydy/xyfj/7.htm",
+        "https://news.xidian.edu.cn/xyfm.htm"
+      ]
     },
     {
       "id": "key-104",
@@ -1539,7 +1590,8 @@
   "imagePageDiscovery": {
     "checkedAt": "2027-01-01",
     "checkedUniversities": 112,
-    "withOfficialImagePages": 41,
-    "policy": "Official university and official subdomain image galleries; candidate pages require runtime campus relevance, resolution and safe-download checks."
+    "withOfficialImagePages": 55,
+    "withVerifiedHomepage": 56,
+    "policy": "Official university and official university-subdomain image pages; pages are candidates and must pass runtime campus relevance, resolution, and safe-download checks."
   }
 }
