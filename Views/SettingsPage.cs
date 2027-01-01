@@ -259,7 +259,7 @@ public sealed class SettingsPage : SettingsPageBase
                         $"高校目录：{report.UniversityCount} 所\n" +
                         $"已尝试高校：{report.UniversitiesTried} 所\n" +
                         $"通过许可/标题初筛的图片候选：{report.ImagesFound} 项\n" +
-                        $"图片下载失败：{report.ImageDownloadFailures} 次\n" +
+                        $"图片下载/分辨率校验失败：{report.ImageDownloadFailures} 次\n" +
                         $"图片处理失败：{report.ImageProcessingFailures} 次\n" +
                         $"来源诊断：\n{(report.SourceDiagnostics.Count == 0 ? "无额外诊断" : string.Join("\n", report.SourceDiagnostics.TakeLast(12)))}\n" +
                         cacheText;
