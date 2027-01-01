@@ -2,6 +2,7 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Http;
+using System.Text;
 
 namespace ClassIsland.UniversityWallpaper.Services;
 
@@ -117,18 +118,22 @@ internal static class SafeHttp
             }
         }
 
-        // Mixed DNS answers are common on split-horizon networks. Ignore unsafe
-        // answers, but reject the host if no public address remains.
-        var publicAddresses = resolved.Where(address => !IsNonPublic(address)).ToArray();
-        if (publicAddresses.Length == 0)
+        // Steam++ / Watt Toolkit Hosts mode deliberately maps accelerated domains
+        // to its local reverse proxy. Permit loopback only inside its managed hosts block.
+        var steamHosts = IsSteamPlusManagedHost(host);
+        var allowedAddresses = resolved.Where(address =>
+            !IsNonPublic(address) ||
+            steamHosts && (IPAddress.IsLoopback(address) ||
+                address.IsIPv4MappedToIPv6 && IPAddress.IsLoopback(address.MapToIPv4()))).ToArray();
+        if (allowedAddresses.Length == 0)
         {
             var details = resolved.Length == 0 ? "没有返回任何 IP 地址" :
                 "返回地址：" + string.Join(", ", resolved.Select(x => x.ToString()));
-            throw new InvalidOperationException($"主机 {host} 未解析到可用公网地址，已拒绝请求（{details}）。");
+            throw new InvalidOperationException($"主机 {host} 未解析到可用公网地址或受信任的 Steam++ Hosts 代理地址，已拒绝请求（{details}）。");
         }
 
         Exception? lastError = null;
-        foreach (var address in publicAddresses)
+        foreach (var address in allowedAddresses)
         {
             var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
             {
@@ -148,8 +153,46 @@ internal static class SafeHttp
         }
 
         throw new HttpRequestException(
-            $"主机 {host} 的公网地址均连接失败：{string.Join("; ", publicAddresses.Select(x => x.ToString()))}。",
+            $"主机 {host} 的可用地址均连接失败：{string.Join("; ", allowedAddresses.Select(x => x.ToString()))}。",
             lastError);
+    }
+
+    private static bool IsSteamPlusManagedHost(string host)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        var hostsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"drivers\etc\hosts");
+        if (!File.Exists(hostsPath)) return false;
+
+        try
+        {
+            var inManagedBlock = false;
+            foreach (var rawLine in File.ReadLines(hostsPath, Encoding.UTF8))
+            {
+                var line = rawLine.Trim();
+                if (line.Length == 0) continue;
+                if (line.StartsWith("#", StringComparison.Ordinal))
+                {
+                    if (line.Contains("Steam++ Start", StringComparison.OrdinalIgnoreCase) ||
+                        line.Contains("Watt Toolkit Start", StringComparison.OrdinalIgnoreCase))
+                        inManagedBlock = true;
+                    else if (line.Contains("Steam++ End", StringComparison.OrdinalIgnoreCase) ||
+                             line.Contains("Watt Toolkit End", StringComparison.OrdinalIgnoreCase))
+                        inManagedBlock = false;
+                    continue;
+                }
+
+                if (!inManagedBlock) continue;
+                var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (fields.Length < 2 || !IPAddress.TryParse(fields[0], out var address) ||
+                    !IPAddress.IsLoopback(address))
+                    continue;
+                if (fields.Skip(1).Any(name => name.TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        return false;
     }
 
     private static bool IsNonPublic(IPAddress ip)
