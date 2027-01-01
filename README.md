@@ -93,6 +93,6 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 ## 壁纸切换动画
 
 - 壁纸切换采用 1200 ms 自适应缓动过渡：切换到校园壁纸时先过渡背景，再淡入主体；恢复原壁纸时先过渡背景，再淡出校园主体。
-- 主体分割使用本地 U²-NetP ONNX 模型（约 4.36 MiB，Apache-2.0；模型来源为 [U²-Net](https://github.com/xuebinqin/U-2-Net)，ONNX 文件由 [rembg](https://github.com/danielgatis/rembg) 发布），首次需要时通过 HTTPS 下载到插件配置目录；模型文件限制 20 MiB，并在使用前校验固定 SHA-256。图片不上传，推理在本机 CPU 完成。
+- 主体分割使用本地 U²-NetP ONNX 模型（约 4.36 MiB，Apache-2.0；模型来源为 [U²-Net](https://github.com/xuebinqin/U-2-Net)，ONNX 文件由 [rembg](https://github.com/danielgatis/rembg) 发布），首次切换时在后台通过 HTTPS 下载到插件配置目录；若模型尚未就绪，当前这次切换先使用普通淡化，不会等待网络下载；模型文件限制 20 MiB，并在使用前校验固定 SHA-256。图片不上传，推理在本机 CPU 完成。
 - 模型下载、校验或推理失败时自动退回普通平滑淡化；不会因此阻止壁纸切换或原壁纸恢复。
 - 动画通过短暂设置桌面壁纸帧实现，不创建置顶覆盖窗口，不接管桌面图标、任务栏或鼠标输入。动画帧仅保存在插件临时目录，完成后清理。

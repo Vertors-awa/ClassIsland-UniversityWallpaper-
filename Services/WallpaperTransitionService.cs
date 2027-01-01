@@ -32,6 +32,8 @@ public sealed class WallpaperTransitionService
     private readonly string _frameFolder;
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly object _modelGate = new();
+    private Task? _modelWarmup;
 
     public WallpaperTransitionService(PluginOptions options, ILogger<WallpaperTransitionService> logger)
     {
@@ -55,6 +57,7 @@ public sealed class WallpaperTransitionService
         try
         {
             if (!reverse) wallpaper.PrepareForTransition();
+            StartModelWarmup();
             var current = wallpaper.GetCurrentWallpaperPath();
             if (string.IsNullOrWhiteSpace(current) || !File.Exists(current))
                 return wallpaper.ApplyTransitionFrame(targetPath);
@@ -147,7 +150,7 @@ public sealed class WallpaperTransitionService
 
     private float[] CreateSubjectMask(BitmapSource source)
     {
-        EnsureModel();
+        if (!File.Exists(_modelPath)) throw new InvalidOperationException("主体分割模型尚未就绪，本次使用普通淡化。");
         using var sessionOptions = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -190,6 +193,21 @@ public sealed class WallpaperTransitionService
             mask[i] = value * value * (3 - 2 * value);
         }
         return mask;
+    }
+
+    private void StartModelWarmup()
+    {
+        lock (_modelGate)
+        {
+            if (_modelWarmup is null || (_modelWarmup.IsCompleted && !File.Exists(_modelPath)))
+            {
+                _modelWarmup = Task.Run(() =>
+                {
+                    try { EnsureModel(); }
+                    catch (Exception ex) { _logger.LogWarning(ex, "U²-NetP 模型下载或校验失败；本次使用普通平滑淡化。"); }
+                });
+            }
+        }
     }
 
     private void EnsureModel()
