@@ -17,6 +17,20 @@ public sealed class WallpaperController
     private readonly ILogger _logger;
     public bool HasBackup => File.Exists(_backupFile);
     public bool HasAvailableWallpaper => Directory.Exists(_wallpapersFolder) && Directory.EnumerateFiles(_wallpapersFolder).Any(IsSupportedImage);
+    public bool IsLatestApplied
+    {
+        get
+        {
+            if (!OperatingSystem.IsWindows()) return false;
+            var latest = Directory.Exists(_wallpapersFolder)
+                ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsSupportedImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+                : null;
+            if (latest is null) return false;
+            var buffer = new StringBuilder(MaxPath);
+            return SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0) &&
+                   string.Equals(Path.GetFullPath(buffer.ToString()), Path.GetFullPath(latest), StringComparison.OrdinalIgnoreCase);
+        }
+    }
     public WallpaperController(string configFolder, ILogger logger)
     {
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
