@@ -28,6 +28,7 @@ public sealed class RemoteConfigurationService : BackgroundService
     private RemoteConfiguration _current = new();
     private string _status = "尚未检查远程配置。";
     private DateTime? _lastCheckedUtc;
+    private string _activeHash = "";
 
     public RemoteConfigurationService(
         PluginSettings settings,
@@ -63,14 +64,14 @@ public sealed class RemoteConfigurationService : BackgroundService
                 ?? throw new InvalidDataException("远程配置为空。");
             Validate(incoming);
 
+            if (!IsEnabled) return _status = "远程配置已关闭；本次下载结果未应用。";
+
             if (incoming.Revision < _current.Revision)
                 throw new InvalidDataException($"远程配置版本倒退（{incoming.Revision} < {_current.Revision}），已拒绝应用。");
 
-            var currentBytes = File.Exists(_cachePath) ? await File.ReadAllBytesAsync(_cachePath, cancellationToken) : Array.Empty<byte>();
-            var currentHash = currentBytes.Length == 0 ? "" : Convert.ToHexString(SHA256.HashData(currentBytes)).ToLowerInvariant();
             if (incoming.Revision == _current.Revision && _current.Revision > 0)
             {
-                if (!string.Equals(hash, currentHash, StringComparison.Ordinal))
+                if (!string.Equals(hash, _activeHash, StringComparison.Ordinal))
                     throw new InvalidDataException("远程配置 revision 未递增但内容发生变化，已拒绝应用。");
                 _lastCheckedUtc = DateTime.UtcNow;
                 return _status = $"配置已是最新版本：{_current.ConfigVersion}（修订号 {_current.Revision}）。";
@@ -83,6 +84,7 @@ public sealed class RemoteConfigurationService : BackgroundService
             File.Move(tempPath, _cachePath, true);
 
             _current = incoming;
+            _activeHash = hash;
             _lastCheckedUtc = DateTime.UtcNow;
             _status = $"远程配置已热更新：{incoming.ConfigVersion}（修订号 {incoming.Revision}，SHA-256 {hash[..12]}…）。";
             _logger.LogInformation("远程配置已更新到 {Version}（revision {Revision}）。", incoming.ConfigVersion, incoming.Revision);
@@ -131,6 +133,7 @@ public sealed class RemoteConfigurationService : BackgroundService
                 if (config is null) continue;
                 Validate(config);
                 _current = config;
+                _activeHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
                 _status = $"已载入本地缓存的远程配置：{config.ConfigVersion}（修订号 {config.Revision}）。";
                 return;
             }
@@ -147,6 +150,9 @@ public sealed class RemoteConfigurationService : BackgroundService
             throw new InvalidDataException($"不支持的配置 schemaVersion：{config.SchemaVersion}。");
         if (config.Revision < 1 || string.IsNullOrWhiteSpace(config.ConfigVersion) || config.ConfigVersion.Length > 64)
             throw new InvalidDataException("配置版本字段无效。");
+        config.Universities ??= new List<RemoteUniversity>();
+        config.Sources ??= new List<SourceDefinition>();
+        config.AdditionalBlockedImageTitleKeywords ??= new List<string>();
         if (config.Universities.Count > 10000 || config.Sources.Count > 100 || config.AdditionalBlockedImageTitleKeywords.Count > 200)
             throw new InvalidDataException("远程配置条目数量超过安全上限。");
 
@@ -160,7 +166,12 @@ public sealed class RemoteConfigurationService : BackgroundService
         foreach (var source in config.Sources)
         {
             if (string.IsNullOrWhiteSpace(source.Name) || source.Name.Length > 128 ||
+                string.IsNullOrWhiteSpace(source.Id) || source.Id.Length > 128 ||
                 source.Kind is not ("website" or "feed" or "json") ||
+                string.IsNullOrWhiteSpace(source.ImageUrlPath) || source.ImageUrlPath.Length > 256 ||
+                string.IsNullOrWhiteSpace(source.TitlePath) || source.TitlePath.Length > 256 ||
+                string.IsNullOrWhiteSpace(source.LicensePath) || source.LicensePath.Length > 256 ||
+                string.IsNullOrWhiteSpace(source.ArtistPath) || source.ArtistPath.Length > 256 ||
                 !Uri.TryCreate(source.Endpoint, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
                 throw new InvalidDataException("远程图片来源必须具有名称、受支持类型和 HTTPS 地址。");
             source.IsBuiltIn = false;
