@@ -787,10 +787,8 @@
       "officialHomepage": "https://www.cumt.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "official-image-pages-found",
-      "officialImagePages": [
-        "https://xhxyh.cumt.edu.cn/17128/list.htm"
-      ]
+      "discoveryStatus": "official-homepage-verified-image-page-pending",
+      "officialImagePages": []
     },
     {
       "id": "key-057",
@@ -1590,8 +1588,8 @@
   "imagePageDiscovery": {
     "checkedAt": "2027-01-01",
     "checkedUniversities": 112,
-    "withOfficialImagePages": 55,
+    "withOfficialImagePages": 54,
     "withVerifiedHomepage": 56,
-    "policy": "Official university and official university-subdomain image pages; pages are candidates and must pass runtime campus relevance, resolution, and safe-download checks."
+    "policy": "Only verified university sites and their official subdomains; campus-image candidates still require runtime relevance, resolution, safe-download and local-use policy checks."
   }
 }
