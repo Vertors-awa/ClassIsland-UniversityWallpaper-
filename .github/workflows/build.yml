@@ -72,8 +72,8 @@ jobs:
             foreach ($entry in $required) {
               if ($names -notcontains $entry) { throw "$entry missing from cipx." }
             }
-            $allowed = @($required) + @("Data/", "runtimes/", "runtimes/win-x64/", "runtimes/win-x64/native/")
-          $unexpected = @($names | Where-Object { $_ -notin $allowed -and $_ -notlike "runtimes/win-x64/native/*" })
+              $allowed = @($required) + @("Data/", "runtimes/", "runtimes/win-x64/", "runtimes/win-x64/native/")
+            $unexpected = @($names | Where-Object { $_ -notin $allowed -and $_ -notlike "runtimes/win-x64/native/*" })
             if ($unexpected.Count -gt 0) { throw "Unexpected dependency or runtime files in lean package: $($unexpected -join ', ')" }
             Write-Host "Verified lean cipx: $($package.Length) bytes"
           } finally { $zip.Dispose() }
