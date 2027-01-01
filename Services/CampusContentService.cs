@@ -102,9 +102,12 @@ public sealed class CampusContentService
             var info = infos[0];
             if (info.TryGetProperty("width", out var imageWidth) && imageWidth.GetInt32() < 1200) continue;
             if (info.TryGetProperty("height", out var imageHeight) && imageHeight.GetInt32() < 675) continue;
+            if (info.TryGetProperty("width", out var ratioWidth) && info.TryGetProperty("height", out var ratioHeight) && ratioWidth.GetDouble() / ratioHeight.GetDouble() < 1.2) continue;
             if (!info.TryGetProperty("extmetadata", out var meta)) continue;
             string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
-            var fileTitle = page.Value.GetProperty("title").GetString() ?? "";\n            if (fileTitle.Contains("watermark", StringComparison.OrdinalIgnoreCase) || fileTitle.Contains("logo", StringComparison.OrdinalIgnoreCase)) continue;\n            var license = Get("LicenseShortName");
+            var fileTitle = page.Value.GetProperty("title").GetString() ?? "";
+            if (fileTitle.Contains("watermark", StringComparison.OrdinalIgnoreCase) || fileTitle.Contains("logo", StringComparison.OrdinalIgnoreCase)) continue;
+            var license = Get("LicenseShortName");
             var artist = Get("Artist");
             var allowedLicense =
                 license.StartsWith("CC BY 2.0", StringComparison.OrdinalIgnoreCase) ||
