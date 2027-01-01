@@ -403,7 +403,7 @@ public sealed class CampusContentService
 
                 var width = Number("width");
                 var height = Number("height");
-                if (width < 1200 || height < 675 || (double)width / height < 1.2)
+                if (width < 320 || height < 180)
                 {
                     rejected++;
                     continue;
