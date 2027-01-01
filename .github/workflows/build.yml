@@ -45,12 +45,13 @@ jobs:
           if (-not $onnxManaged) { throw "Microsoft.ML.OnnxRuntime.dll is required for local subject segmentation." }
           Copy-Item $onnxManaged.FullName (Join-Path $stage "Microsoft.ML.OnnxRuntime.dll") -Force
           $tensorManaged = Get-ChildItem -Path $dll.DirectoryName -Filter "System.Numerics.Tensors.dll" -Recurse | Select-Object -First 1
-          if ($tensorManaged) { Copy-Item $tensorManaged.FullName (Join-Path $stage "System.Numerics.Tensors.dll") -Force }
+          if (-not $tensorManaged) { throw "System.Numerics.Tensors.dll is required by the segmentation tensor API." }
+          Copy-Item $tensorManaged.FullName (Join-Path $stage "System.Numerics.Tensors.dll") -Force
           $onnxNative = Get-ChildItem -Path $dll.DirectoryName -Filter "onnxruntime.dll" -Recurse | Where-Object { $_.FullName -match "[\\/]runtimes[\\/]win-x64[\\/]native[\\/]onnxruntime.dll$" } | Select-Object -First 1
           if (-not $onnxNative) { throw "ONNX Runtime win-x64 native library is missing." }
           $nativeStage = Join-Path $stage "runtimes\\win-x64\\native"
           New-Item -ItemType Directory -Force -Path $nativeStage | Out-Null
-          Copy-Item $onnxNative.FullName (Join-Path $nativeStage "onnxruntime.dll") -Force
+          Get-ChildItem -Path $onnxNative.DirectoryName -File | Copy-Item -Destination $nativeStage -Force
           Copy-Item .\manifest.yml (Join-Path $stage "manifest.yml") -Force
           Copy-Item .\README.md (Join-Path $stage "README.md") -Force
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "Data") | Out-Null
@@ -67,7 +68,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
           try {
             $names = @($zip.Entries | ForEach-Object FullName)
-            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "Microsoft.ML.OnnxRuntime.dll", "runtimes/win-x64/native/onnxruntime.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json")
+            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "Microsoft.ML.OnnxRuntime.dll", "System.Numerics.Tensors.dll", "runtimes/win-x64/native/onnxruntime.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json")
             foreach ($entry in $required) {
               if ($names -notcontains $entry) { throw "$entry missing from cipx." }
             }

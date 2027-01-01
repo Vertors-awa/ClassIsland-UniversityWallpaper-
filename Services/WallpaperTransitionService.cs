@@ -95,7 +95,6 @@ public sealed class WallpaperTransitionService
                 _logger.LogWarning(ex, "主体分割不可用；本次切换退回普通平滑淡化。");
             }
 
-            var stopwatch = Stopwatch.StartNew();
             for (var i = 0; i < FrameCount; i++)
             {
                 var t = (double)i / (FrameCount - 1);
@@ -129,6 +128,7 @@ public sealed class WallpaperTransitionService
                 frames.Add(path);
             }
 
+            var stopwatch = Stopwatch.StartNew();
             var frameInterval = DurationMs / FrameCount;
             for (var i = 0; i < frames.Count; i++)
             {
