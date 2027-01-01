@@ -60,9 +60,7 @@ internal sealed class ProvincialAdmissionsCatalogService
             return keyUniversities.Concat(cached)
                 .Where(item => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Name))
                 .GroupBy(item => Regex.Replace(item.Name, @"[（(].*?[）)]", "").Trim(), StringComparer.OrdinalIgnoreCase)
-                .Select(group => group.OrderByDescending(item => !string.IsNullOrWhiteSpace(item.OfficialHomepage))
-                    .ThenByDescending(item => !string.IsNullOrWhiteSpace(item.Projects))
-                    .First())
+                .Select(MergeEntries)
                 .ToList();
         }
 
@@ -131,7 +129,7 @@ internal sealed class ProvincialAdmissionsCatalogService
             .Select(group => group.First())
             .OrderByDescending(item => keyUniversities.Any(key =>
                 string.Equals(key.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
-            .Take(6);
+            .Take(12);
         var enrichedTasks = enrichmentCandidates.Select(item =>
             EnrichOfficialUniversityAsync(item, cancellationToken));
         var enriched = (await Task.WhenAll(enrichedTasks)).ToList();
@@ -139,9 +137,7 @@ internal sealed class ProvincialAdmissionsCatalogService
         var merged = keyUniversities.Concat(cached).Concat(enriched)
             .Where(item => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Name))
             .GroupBy(item => Regex.Replace(item.Name, @"[（(].*?[）)]", "").Trim(), StringComparer.OrdinalIgnoreCase)
-            .Select(group => group.OrderByDescending(item => !string.IsNullOrWhiteSpace(item.OfficialHomepage))
-                .ThenByDescending(item => !string.IsNullOrWhiteSpace(item.Projects))
-                .First())
+            .Select(MergeEntries)
             .ToList();
 
         try
@@ -159,6 +155,24 @@ internal sealed class ProvincialAdmissionsCatalogService
         catch { }
 
         return merged;
+    }
+
+    private static UniversityDirectoryEntry MergeEntries(IEnumerable<UniversityDirectoryEntry> source)
+    {
+        var entries = source.ToList();
+        var best = entries.OrderByDescending(item => !string.IsNullOrWhiteSpace(item.OfficialHomepage))
+            .ThenByDescending(item => item.OfficialPages?.Length ?? 0)
+            .ThenByDescending(item => !string.IsNullOrWhiteSpace(item.Projects))
+            .First();
+        return best with
+        {
+            Projects = entries.Select(item => item.Projects).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            OfficialHomepage = entries.Select(item => item.OfficialHomepage).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            OfficialPages = entries.SelectMany(item => item.OfficialPages ?? Array.Empty<string>())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            OfficialSummary = entries.Select(item => item.OfficialSummary).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            AdmissionsSourcePage = entries.Select(item => item.AdmissionsSourcePage).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
+        };
     }
 
     private static async Task<List<UniversityDirectoryEntry>> LoadKeyUniversitiesAsync(
@@ -340,7 +354,8 @@ internal sealed class ProvincialAdmissionsCatalogService
                 name,
                 source.Province,
                 "由省级教育招生考试机构页面发现；学校官网及校园图片仍需独立核验。",
-                link.Url));
+                link.Url,
+                AdmissionsSourcePage: pageUrl));
         }
     }
 
@@ -355,4 +370,4 @@ internal sealed record KeyUniversityRecord(
 internal sealed record UniversityDirectoryEntry(
     string Id, string Name, string Location, string Description, string Source,
     string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null,
-    string? OfficialSummary = null);
+    string? OfficialSummary = null, string? AdmissionsSourcePage = null);
