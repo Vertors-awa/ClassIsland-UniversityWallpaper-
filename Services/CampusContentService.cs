@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.IO;
+using System.Text.RegularExpressions;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
@@ -57,6 +59,7 @@ public sealed class CampusContentService
     private static string LastCommonsDiagnostic = "Wikimedia Commons 尚未检查。";
     private static DateTime OpenverseUnavailableUntilUtc = DateTime.MinValue;
     private static DateTime CommonsUnavailableUntilUtc = DateTime.MinValue;
+    private static readonly ConcurrentDictionary<string, DateTime> OfficialSourceCooldowns = new(StringComparer.OrdinalIgnoreCase);
 
 
     public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration)
@@ -428,15 +431,17 @@ public sealed class CampusContentService
             return null;
 
         var pages = new List<(string Url, bool AdmissionsPage)>();
-        if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
-            pages.Add((school.OfficialHomepage, false));
         if (school.OfficialPages is not null)
             pages.AddRange(school.OfficialPages.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => (x, false)));
         if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
             pages.Add((school.AdmissionsSourcePage, true));
+        if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
+            pages.Add((school.OfficialHomepage, false));
+        if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
+            pages.Add((school.AdmissionsSourcePage, true));
 
         var blocked = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
-        foreach (var (address, admissionsPage) in pages.DistinctBy(x => x.Url, StringComparer.OrdinalIgnoreCase).Take(14))
+        foreach (var (address, admissionsPage) in pages.DistinctBy(x => x.Url, StringComparer.OrdinalIgnoreCase).Take(5))
         {
             ct.ThrowIfCancellationRequested();
             if (!Uri.TryCreate(address, UriKind.Absolute, out var pageUri) ||
@@ -462,10 +467,13 @@ public sealed class CampusContentService
                 continue;
             }
 
+            if (OfficialSourceCooldowns.TryGetValue(pageUri.Host, out var retryAt) && DateTime.UtcNow < retryAt)
+                continue;
+
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                timeout.CancelAfter(TimeSpan.FromSeconds(4));
                 var bytes = await SafeHttp.GetBytesAsync(pageUri.ToString(), 2_000_000, timeout.Token, requireImage: false);
                 var html = DecodeOfficialPage(bytes);
                 if (Regex.IsMatch(html, "禁止下载|不得下载|禁止转载|未经许可不得转载|未经授权不得使用",
@@ -525,7 +533,7 @@ public sealed class CampusContentService
                         "<meta\\b(?=[^>]*(?:property|name)=['\\\"](?:og:image|twitter:image)['\\\"])[^>]*content=['\\\"]([^'\\\"]+)['\\\"]",
                         RegexOptions.IgnoreCase);
                     if (og.Success && Uri.TryCreate(pageUri, System.Net.WebUtility.HtmlDecode(og.Groups[1].Value), out var ogUri) &&
-                        ogUri.Scheme is "https" or "http" && !ogUri.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                        (ogUri.Scheme is "https" or "http") && !ogUri.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
                         imageCandidates.Insert(0, (pageTitle, ogUri.ToString(), pageTitle));
                 }
 
@@ -548,7 +556,8 @@ public sealed class CampusContentService
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                reportOfficialSourceDiagnostic(school.Name, pageUri, "读取失败：" + DescribeException(ex));
+                OfficialSourceCooldowns[pageUri.Host] = DateTime.UtcNow.AddMinutes(30);
+                reportOfficialSourceDiagnostic(school.Name, pageUri, "读取失败，30 分钟内暂缓重试：" + DescribeException(ex));
             }
         }
         return null;
@@ -557,7 +566,7 @@ public sealed class CampusContentService
     private static string DecodeOfficialPage(byte[] bytes)
     {
         var prefix = System.Text.Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 4096));
-        var charset = Regex.Match(prefix, @"charset\\s*=\\s*['\\\"]?(?<name>[-\\w]+)", RegexOptions.IgnoreCase)
+        var charset = Regex.Match(prefix, @"charset\s*=\s*['\"]?(?<name>[-\w]+)", RegexOptions.IgnoreCase)
             .Groups["name"].Value;
         if (charset.Contains("gb", StringComparison.OrdinalIgnoreCase) || charset.Contains("936", StringComparison.OrdinalIgnoreCase))
         {
