@@ -17,6 +17,7 @@
     <None Update="manifest.yml" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <Content Include="Data\universities.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <Content Include="Data\provincial-admissions.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <Content Include="Data\key-universities.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <None Update="README.md" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
   </ItemGroup>
 </Project>
