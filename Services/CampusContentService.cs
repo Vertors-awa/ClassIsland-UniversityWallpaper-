@@ -112,9 +112,6 @@ public sealed class CampusContentService
         catch { /* Online directories are optional; keep bundled and cached directories. */ }
         try { if (File.Exists(bundledPath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(bundledPath, ct)) ?? new()); } catch { }
         try { if (File.Exists(cachePath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(cachePath, ct)) ?? new()); } catch { }
-        list.AddRange(_remoteConfiguration.Current.Universities.Select(item => new University(
-            item.Id, item.Name, item.Location, item.Description, item.Source,
-            item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary)));
         // Wikidata is opt-in; default mainland-first startup makes no international directory request.
         if (_customSources.Settings.Data.EnableInternationalSources)
         {
@@ -147,8 +144,18 @@ public sealed class CampusContentService
             .Select(g => g.OrderByDescending(x => !string.IsNullOrWhiteSpace(x.OfficialHomepage))
                 .ThenByDescending(x => !string.IsNullOrWhiteSpace(x.Projects)).First())
             .ToList();
+        // Persist only locally discovered/bundled schools. Remote entries remain separate so
+        // disabling remote configuration immediately removes them from the active catalog.
         if (merged.Count > 0) try { await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(merged), ct); } catch { }
-        return merged;
+        var remoteSchools = _remoteConfiguration.Current.Universities.Select(item => new University(
+            item.Id, item.Name, item.Location, item.Description, item.Source,
+            item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary));
+        return merged.Concat(remoteSchools)
+            .Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name))
+            .GroupBy(x => System.Text.RegularExpressions.Regex.Replace(x.Name, @"[（(].*?[）)]", "").Trim(),
+                StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
     }
 
     private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct)
