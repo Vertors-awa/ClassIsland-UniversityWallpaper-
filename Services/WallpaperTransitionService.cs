@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -88,7 +89,7 @@ public sealed class WallpaperTransitionService
             try
             {
                 var segmentationSource = reverse ? current : target;
-                var mask = CreateSubjectMask(segmentationSource);
+                var mask = CreateSubjectMask(segmentationSource, reverse ? currentPath : targetPath);
                 foreground = CreateForeground(segmentationSource, mask);
                 blurred = CreateBlurred(segmentationSource);
                 useLayered = true;
@@ -149,7 +150,7 @@ public sealed class WallpaperTransitionService
         }
     }
 
-    private float[] CreateSubjectMask(BitmapSource source)
+    private float[] CreateSubjectMask(BitmapSource source, string wallpaperPath)
     {
         Task? warmup;
         lock (_modelGate) warmup = _modelWarmup;
@@ -196,7 +197,47 @@ public sealed class WallpaperTransitionService
             value = Math.Clamp((value - 0.08f) / 0.84f, 0, 1);
             mask[i] = value * value * (3 - 2 * value);
         }
+        ApplyDescriptionOverlayMask(mask, wallpaperPath);
         return mask;
+    }
+
+    private static void ApplyDescriptionOverlayMask(float[] mask, string wallpaperPath)
+    {
+        // Description and attribution are baked into the wallpaper. Keep their full panel
+        // in the foreground matte so the text never appears blurred, doubled or detached
+        // from its matching campus image during the staged transition.
+        try
+        {
+            var metadataPath = Path.ChangeExtension(wallpaperPath, ".source.json");
+            if (!File.Exists(metadataPath)) return;
+            using var document = JsonDocument.Parse(File.ReadAllText(metadataPath));
+            if (!document.RootElement.TryGetProperty("Layout", out var layoutValue) ||
+                !layoutValue.TryGetInt32(out var layout)) return;
+
+            var (left, top, right, bottom) = layout switch
+            {
+                0 => (12, 195, 199, 297),
+                1 => (221, 0, 320, 320),
+                2 => (0, 225, 320, 320),
+                3 => (196, 0, 320, 320),
+                _ => (0, 320, 0, 320)
+            };
+            if (right > left && bottom > top)
+            {
+                for (var y = Math.Max(0, top); y < Math.Min(320, bottom); y++)
+                for (var x = Math.Max(0, left); x < Math.Min(320, right); x++)
+                    mask[y * 320 + x] = 1;
+            }
+
+            // The image credit/license footer is also part of the same visual resource.
+            for (var y = 307; y < 320; y++)
+            for (var x = 0; x < 320; x++)
+                mask[y * 320 + x] = 1;
+        }
+        catch
+        {
+            // Missing or malformed metadata must not prevent a normal transition.
+        }
     }
 
     private void StartModelWarmup()
