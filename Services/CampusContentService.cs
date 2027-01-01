@@ -17,6 +17,8 @@ public sealed class CampusResourceRefreshReport
     public int UniversityCount { get; set; }
     public int UniversitiesTried { get; set; }
     public string? UniversityName { get; set; }
+    public string? UniversityLocation { get; set; }
+    public string? UniversityDescription { get; set; }
     public string? ImageTitle { get; set; }
     public string? ImageSource { get; set; }
     public string? License { get; set; }
@@ -91,6 +93,8 @@ public sealed class CampusContentService
                 var image = await FindLicensedImageAsync(school.Name, cancellationToken);
                 if (image is null) continue;
                 report.UniversityName = school.Name;
+                report.UniversityLocation = school.Location;
+                report.UniversityDescription = school.Description;
                 report.ImageTitle = image.Title;
                 report.ImageSource = image.SourcePage;
                 report.License = image.License;
