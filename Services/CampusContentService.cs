@@ -452,7 +452,8 @@ public sealed class CampusContentService
         var pages = new List<(string Url, bool AdmissionsPage)>();
         if (school.OfficialPages is not null)
             pages.AddRange(school.OfficialPages.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => (x, false)));
-        if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
+        if (_customSources.Settings.Data.EnableProvincialAdmissionsSources &&
+            !string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
             pages.Add((school.AdmissionsSourcePage, true));
         if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
             pages.Add((school.OfficialHomepage, false));
