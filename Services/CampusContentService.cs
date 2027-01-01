@@ -67,7 +67,7 @@ public sealed class CampusContentService
                 history.Add(school.Id);
                 SaveHistory(history);
                 File.WriteAllText(Path.ChangeExtension(output, ".source.json"),
-                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, image.Title, image.SourcePage, image.License, image.LicenseUrl, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
+                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, school.Projects, school.OfficialHomepage, school.OfficialPages, image.Title, image.SourcePage, image.License, image.LicenseUrl, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
                     new JsonSerializerOptions { WriteIndented = true }));
                 return output;
             }
@@ -90,7 +90,8 @@ public sealed class CampusContentService
                 var discovered = await new ProvincialAdmissionsCatalogService(_cacheFolder)
                     .DiscoverAsync(pluginDirectory, ct);
                 list.AddRange(discovered.Select(item => new University(
-                    item.Id, item.Name, item.Location, item.Description, item.Source)));
+                    item.Id, item.Name, item.Location, item.Description, item.Source,
+                    item.OfficialHomepage, item.Projects, item.OfficialPages)));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { /* Provincial portals are optional; keep bundled and cached directories. */ }
@@ -124,7 +125,11 @@ public sealed class CampusContentService
         catch { /* International service unavailable: keep bundled and cached data. */ }
         }
         var merged = list.Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name))
-            .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            .GroupBy(x => System.Text.RegularExpressions.Regex.Replace(x.Name, @"[（(].*?[）)]", "").Trim(),
+                StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.OrderByDescending(x => !string.IsNullOrWhiteSpace(x.OfficialHomepage))
+                .ThenByDescending(x => !string.IsNullOrWhiteSpace(x.Projects)).First())
+            .ToList();
         if (merged.Count > 0) try { await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(merged), ct); } catch { }
         return merged;
     }
@@ -401,6 +406,7 @@ public sealed class CampusContentService
     private void SaveHistory(HashSet<string> history) => File.WriteAllText(_historyFile, JsonSerializer.Serialize(history));
     private static string SafeName(string value) => string.Concat(value.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
     private static string StripHtml(string value) => System.Text.RegularExpressions.Regex.Replace(value, "<.*?>", "").Trim();
-    private sealed record University(string Id, string Name, string Location, string Description, string Source);
+    private sealed record University(string Id, string Name, string Location, string Description, string Source,
+        string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null);
     private sealed record LicensedImage(string Title, string DownloadUrl, string SourcePage, string License, string LicenseUrl, string Artist, string Credit, string AttributionRequired);
 }
