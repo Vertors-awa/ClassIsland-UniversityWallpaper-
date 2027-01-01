@@ -452,10 +452,10 @@ public sealed class CampusContentService
         return null;
     }
 
-    private async Task<LicensedImage?> FindOfficialSiteImageAsync(University school, CancellationToken ct, ISet<string>? excludedUrls)
+    private async Task<List<LicensedImage>> FindOfficialSiteImagesAsync(University school, CancellationToken ct, ISet<string>? excludedUrls)
     {
         if (!_customSources.Settings.Data.EnablePersonalUseOfficialImages)
-            return null;
+            return new List<LicensedImage>();
 
         var pages = new List<(string Url, bool AdmissionsPage)>();
         if (school.OfficialPages is not null)
@@ -477,7 +477,8 @@ public sealed class CampusContentService
         }
 
         var blocked = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
-        foreach (var (address, admissionsPage) in pages.DistinctBy(x => x.Url, StringComparer.OrdinalIgnoreCase).Take(5))
+        var discoveredImages = new List<LicensedImage>();
+        foreach (var (address, admissionsPage) in pages.DistinctBy(x => x.Url, StringComparer.OrdinalIgnoreCase))
         {
             ct.ThrowIfCancellationRequested();
             if (!Uri.TryCreate(address, UriKind.Absolute, out var pageUri) ||
@@ -602,9 +603,9 @@ public sealed class CampusContentService
                     var credit = "本机个人使用候选；来源页面：" + pageUri;
                     reportOfficialSourceDiagnostic(school.Name, pageUri,
                         $"发现候选“{candidate.Title}”，等待图片分辨率/文件有效性校验。");
-                    return new LicensedImage(
+                    discoveredImages.Add(new LicensedImage(
                         string.IsNullOrWhiteSpace(candidate.Title) ? school.Name + " 校园图片" : candidate.Title,
-                        candidate.Url, pageUri.ToString(), license, "", artist, credit, "true");
+                        candidate.Url, pageUri.ToString(), license, "", artist, credit, "true"));
                 }
                 reportOfficialSourceDiagnostic(school.Name, pageUri, $"页面已检查，未发现符合校园相关性筛选的图片（页面标题：{pageTitle}）。");
             }
@@ -615,7 +616,7 @@ public sealed class CampusContentService
                 reportOfficialSourceDiagnostic(school.Name, pageUri, "读取失败，30 分钟内暂缓重试：" + DescribeException(ex));
             }
         }
-        return null;
+        return discoveredImages.GroupBy(x => x.DownloadUrl, StringComparer.OrdinalIgnoreCase).Select(x => x.First()).ToList();
     }
 
     private static string DecodeOfficialPage(byte[] bytes)
@@ -651,13 +652,13 @@ public sealed class CampusContentService
         // Discover official-site, every configured custom source, and MonoRoll together.
         // This avoids stopping at the first source category and allows the image bytes to
         // be downloaded/decoded concurrently before choosing the first usable candidate.
-        var officialTask = FindOfficialSiteImageAsync(school, ct, excludedUrls);
+        var officialTask = FindOfficialSiteImagesAsync(school, ct, excludedUrls);
         var customTask = _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
         var monoTask = FindMonoRollImageAsync(schoolName, ct, excludedUrls);
         await Task.WhenAll(officialTask, customTask, monoTask);
 
         var candidates = new List<LicensedImage>();
-        if (officialTask.Result is { } officialImage) candidates.Add(officialImage);
+        candidates.AddRange(officialTask.Result);
         candidates.AddRange(customTask.Result.Select(candidate => new LicensedImage(
             candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License,
             candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired)));
