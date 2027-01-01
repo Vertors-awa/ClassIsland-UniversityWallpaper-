@@ -14,6 +14,7 @@ public sealed class CustomImageSourceService
     private readonly RemoteConfigurationService _remoteConfiguration;
     private readonly object _diagnosticsLock = new();
     private readonly List<string> _lastDiagnostics = new();
+    private readonly Dictionary<string, DateTime> _sourceCooldowns = new(StringComparer.OrdinalIgnoreCase);
 
     public CustomImageSourceService(PluginSettings settings, RemoteConfigurationService remoteConfiguration)
     {
@@ -57,6 +58,12 @@ public sealed class CustomImageSourceService
         foreach (var source in sources)
         {
             ct.ThrowIfCancellationRequested();
+            if (_sourceCooldowns.TryGetValue(source.Id, out var unavailableUntil) &&
+                DateTime.UtcNow < unavailableUntil)
+            {
+                AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}”：此前请求失败，暂缓重试至 {unavailableUntil.ToLocalTime():HH:mm}。");
+                continue;
+            }
             var host = "(地址无效)";
             try
             {
@@ -99,7 +106,8 @@ public sealed class CustomImageSourceService
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}” ({host})：请求或解析失败：{DescribeException(ex)}");
+                _sourceCooldowns[source.Id] = DateTime.UtcNow.AddMinutes(30);
+                AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}” ({host})：请求或解析失败，30 分钟内暂缓重复请求：{DescribeException(ex)}");
             }
         }
 
