@@ -48,7 +48,7 @@ public sealed class LessonWallpaperService : IHostedService
         _lessons.CurrentTimeStateChanged += OnStateChanged;
         _showingPluginWallpaper = _wallpaper.HasBackup;
         Synchronize();
-        if (_settings.Data.AutomaticWallpaperEnabled && ShouldRefreshContent()) _ = RefreshAndApplyAsync();
+        if (_settings.Data.AutomaticWallpaperEnabled && ShouldRefreshContent() && _lessons.CurrentState is not (TimeState.Breaking or TimeState.AfterSchool)) _ = RefreshContentAsync();
         _logger.LogInformation("大学校园动态壁纸已启动。");
         return Task.CompletedTask;
     }
@@ -254,11 +254,7 @@ public sealed class LessonWallpaperService : IHostedService
 
     private async Task RefreshAndApplyAsync()
     {
-        if (!await RefreshContentAsync()) return;
-        var canShow = _settings.Data.AutomaticWallpaperEnabled &&
-                      !_suppressUntilNextStateChange && !MustRestoreNow() &&
-                      (_testMode || _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool);
-        if (canShow && _wallpaper.ApplyLatest()) _showingPluginWallpaper = true;
+        await RefreshContentAsync();
     }
 
     private bool RestoreOriginal()
