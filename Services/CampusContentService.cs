@@ -72,7 +72,8 @@ public sealed class CampusContentService
 
     private async Task<List<University>> GetUniversitiesAsync(CancellationToken ct)
     {
-        var bundledPath = Path.Combine(AppContext.BaseDirectory, "Data", "universities.json");
+        var pluginDirectory = Path.GetDirectoryName(typeof(CampusContentService).Assembly.Location) ?? AppContext.BaseDirectory;
+        var bundledPath = Path.Combine(pluginDirectory, "Data", "universities.json");
         var cachePath = Path.Combine(_cacheFolder, "universities.json");
         var list = new List<University>();
         try { if (File.Exists(bundledPath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(bundledPath, ct)) ?? new()); } catch { }
