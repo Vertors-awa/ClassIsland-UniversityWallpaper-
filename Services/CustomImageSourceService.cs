@@ -164,10 +164,11 @@ public sealed class CustomImageSourceService
     private static bool IsAcceptable(SourceImage image)
     {
         var license = image.License;
-        var open = license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ||
-            license.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) ||
+        var open = new[] { "CC BY 2.0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 2.0", "CC BY-SA 3.0", "CC BY-SA 4.0", "CC0" }
+            .Any(prefix => license.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
             license.Contains("public domain", StringComparison.OrdinalIgnoreCase) || license.Contains("公有领域", StringComparison.OrdinalIgnoreCase);
-        if (!open || license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(image.Artist)) return false;
+        var requiresCredit = license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase);
+        if (!open || requiresCredit && string.IsNullOrWhiteSpace(image.Artist)) return false;
         try { _ = ValidateUri(image.DownloadUrl); _ = ValidateUri(image.SourcePage); return true; }
         catch { return false; }
     }
