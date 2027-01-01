@@ -117,7 +117,7 @@ public sealed class CampusContentService
             if (string.IsNullOrWhiteSpace(imageUrl)) continue;
             return new LicensedImage(page.Value.GetProperty("title").GetString() ?? "Wikimedia Commons image",
                 imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
-                license, Get("LicenseUrl"), Get("Artist"), Get("Credit"), Get("AttributionRequired"));
+                license, Get("LicenseUrl"), artist, Get("Credit"), Get("AttributionRequired"));
         }
         return null;
     }
