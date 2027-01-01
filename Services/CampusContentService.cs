@@ -376,11 +376,11 @@ public sealed class CampusContentService
 
                 var licenseCode = Get("license").ToLowerInvariant();
                 var licenseVersion = Get("license_version");
-                var license = licenseCode switch
+                var license = (licenseCode, licenseVersion) switch
                 {
-                    "cc-by" => "CC BY " + licenseVersion,
-                    "cc-by-sa" => "CC BY-SA " + licenseVersion,
-                    "cc0" => "CC0",
+                    ("cc-by" or "by", "2.0" or "3.0" or "4.0") => "CC BY " + licenseVersion,
+                    ("cc-by-sa" or "by-sa", "2.0" or "3.0" or "4.0") => "CC BY-SA " + licenseVersion,
+                    ("cc0", "1.0") => "CC0",
                     _ => ""
                 };
                 var artist = Get("creator");
