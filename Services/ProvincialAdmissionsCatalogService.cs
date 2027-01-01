@@ -38,7 +38,7 @@ internal sealed class ProvincialAdmissionsCatalogService
     public ProvincialAdmissionsCatalogService(string cacheFolder) => _cacheFolder = cacheFolder;
 
     public async Task<IReadOnlyList<UniversityDirectoryEntry>> DiscoverAsync(
-        string pluginDirectory, CancellationToken cancellationToken)
+        string pluginDirectory, CancellationToken cancellationToken, bool enableProvincialSources = true)
     {
         var indexPath = Path.Combine(pluginDirectory, "Data", "provincial-admissions.json");
         var cachePath = Path.Combine(_cacheFolder, "provincial-universities.json");
@@ -55,6 +55,17 @@ internal sealed class ProvincialAdmissionsCatalogService
         catch { }
 
         var keyUniversities = await LoadKeyUniversitiesAsync(pluginDirectory, cancellationToken);
+        if (!enableProvincialSources)
+        {
+            return keyUniversities.Concat(cached)
+                .Where(item => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Name))
+                .GroupBy(item => Regex.Replace(item.Name, @"[（(].*?[）)]", "").Trim(), StringComparer.OrdinalIgnoreCase)
+                .Select(group => group.OrderByDescending(item => !string.IsNullOrWhiteSpace(item.OfficialHomepage))
+                    .ThenByDescending(item => !string.IsNullOrWhiteSpace(item.Projects))
+                    .First())
+                .ToList();
+        }
+
         List<ProvinceSource> sources;
         try
         {
