@@ -36,6 +36,7 @@ public sealed class PluginSettings
 public sealed class PluginSettingsData
 {
     public bool AutomaticWallpaperEnabled { get; set; } = true;
-    public int RefreshIntervalHours { get; set; } = 24;\n    public DateTime? LastContentRefreshUtc { get; set; }
+    public int RefreshIntervalHours { get; set; } = 24;
+    public DateTime? LastContentRefreshUtc { get; set; }
     public string PreferredLanguage { get; set; } = "zh";
 }
