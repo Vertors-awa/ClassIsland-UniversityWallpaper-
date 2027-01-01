@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "description": "985/211 historic project membership from official Ministry of Education lists. University homepage URLs must be discovered from official admissions/university pages and verified before use.",
-  "updatedFrom": "Ministry of Education historical project lists",
+  "updatedFrom": "Ministry of Education historical project lists; official image pages manually verified via official university domains",
   "counts": {
     "project985": 39,
     "project211": 112,
@@ -42,10 +42,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.tsinghua.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.tsinghua.edu.cn/zjqh/xyfg.htm",
+        "https://www.sigs.tsinghua.edu.cn/7669/list.htm"
+      ]
     },
     {
       "id": "key-004",
@@ -54,10 +58,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.bjtu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.bjtu.edu.cn/xxgk/xyfg/index.htm"
+      ]
     },
     {
       "id": "key-005",
@@ -79,10 +86,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.buaa.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://is.buaa.edu.cn/info/1058/2582.htm",
+        "https://gyy.buaa.edu.cn/info/1097/1555.htm"
+      ]
     },
     {
       "id": "key-007",
@@ -141,10 +152,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.cau.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xyh.cau.edu.cn/col/col17751/index.html"
+      ]
     },
     {
       "id": "key-012",
@@ -178,10 +192,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.bnu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.bnu.edu.cn/xysh/xyfg/index.htm"
+      ]
     },
     {
       "id": "key-015",
@@ -313,10 +330,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.tju.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.tju.edu.cn/xywh/xyfg.htm",
+        "https://zs.tju.edu.cn/ym21/zjtd/xyfj.htm"
+      ]
     },
     {
       "id": "key-026",
@@ -386,10 +407,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.dlut.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.dlut.edu.cn/xxgk/xyfg.htm",
+        "https://pjxqzwb.dlut.edu.cn/index/xyfg.htm"
+      ]
     },
     {
       "id": "key-032",
@@ -510,10 +535,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.fudan.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://news.fudan.edu.cn/2019/0508/c252a96424/page.htm",
+        "https://news.fudan.edu.cn/2025/0811/c5a146416/page.htm"
+      ]
     },
     {
       "id": "key-042",
@@ -634,10 +663,17 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.nju.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://nh.nju.edu.cn/xysh/xyfg.htm",
+        "https://nh.nju.edu.cn/xysh/xyfg/2.htm",
+        "https://nh.nju.edu.cn/xysh/xyfg/3.htm",
+        "https://nh.nju.edu.cn/xysh/xyfg/4.htm",
+        "https://alumni.nju.edu.cn/2782/list.psp"
+      ]
     },
     {
       "id": "key-052",
@@ -768,10 +804,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.zju.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.zjucce.zju.edu.cn/zh-cn/xiaoyuanfengguang.html"
+      ]
     },
     {
       "id": "key-063",
@@ -793,10 +832,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.ustc.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://lfo.ustc.edu.cn/info/1029/1408.htm"
+      ]
     },
     {
       "id": "key-065",
@@ -818,10 +860,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.xmu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.xmu.edu.cn/sdgl/xyfg.htm"
+      ]
     },
     {
       "id": "key-067",
@@ -855,10 +900,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.sdu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.istudy.sdu.edu.cn/gysd/xyfg.htm",
+        "https://www.suz.sdu.edu.cn/info/1043/1402.htm"
+      ]
     },
     {
       "id": "key-070",
@@ -991,10 +1040,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.hnu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://peixun.hnu.edu.cn/xyfg/2.htm"
+      ]
     },
     {
       "id": "key-081",
@@ -1004,10 +1056,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.csu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://jjc.csu.edu.cn/xyfg.htm"
+      ]
     },
     {
       "id": "key-082",
@@ -1042,10 +1097,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.sysu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.sysu.edu.cn/zdkd1/xyfg1.htm"
+      ]
     },
     {
       "id": "key-085",
@@ -1128,10 +1186,16 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.swjtu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://swjtu.edu.cn/info/1782/143842.htm",
+        "https://swjtu.edu.cn/info/1782/143822.htm",
+        "https://swjtu.edu.cn/info/1782/157752.htm",
+        "https://swjtu.edu.cn/info/1782/157502.htm"
+      ]
     },
     {
       "id": "key-092",
@@ -1141,10 +1205,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.uestc.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://alumni.uestc.edu.cn/xyzh/yx/xyfg.htm"
+      ]
     },
     {
       "id": "key-093",
@@ -1153,10 +1220,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.sicau.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://zs.sicau.edu.cn/xxgk/xyfg.htm"
+      ]
     },
     {
       "id": "key-094",
@@ -1165,10 +1235,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.swufe.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.swufe.edu.cn/info/1007/35732.htm"
+      ]
     },
     {
       "id": "key-095",
@@ -1190,10 +1263,14 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.swu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://sce.swu.edu.cn/info/1068/2562.htm",
+        "https://law.swu.edu.cn/rcpy/jxjy2/gbpx/hqbz/xyfg.htm"
+      ]
     },
     {
       "id": "key-097",
@@ -1238,10 +1315,13 @@
         "211"
       ],
       "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
-      "officialHomepage": null,
+      "officialHomepage": "https://www.nwu.edu.cn/",
       "profilePage": null,
       "province": null,
-      "discoveryStatus": "pending"
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.nwu.edu.cn/xdsh/xyfg.htm"
+      ]
     },
     {
       "id": "key-101",
@@ -1391,5 +1471,11 @@
       "province": null,
       "discoveryStatus": "pending"
     }
-  ]
+  ],
+  "imagePageDiscovery": {
+    "checkedAt": "2027-01-01",
+    "checkedUniversities": 112,
+    "withOfficialImagePages": 22,
+    "policy": "Only verified official university or official university-subdomain pages; pages are candidate sources, not proof every image is reusable."
+  }
 }
