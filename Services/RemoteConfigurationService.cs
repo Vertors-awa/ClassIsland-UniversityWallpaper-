@@ -119,8 +119,33 @@ public sealed class RemoteConfigurationService : BackgroundService
         }
         catch (Exception ex)
         {
+            // A transient configuration outage must not prevent retrying the last
+            // accepted model descriptor. This also repairs an interrupted first download
+            // without trusting an unvalidated configuration response.
+            var cachedModelStatus = "";
+            if (IsEnabled && _current.Model is not null)
+            {
+                try
+                {
+                    cachedModelStatus = await _wallpaperTransitions
+                        .UpdateModelAsync(_current.Model, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception modelException)
+                {
+                    _logger.LogWarning(modelException, "远程配置失败后，使用本地模型清单重试也失败。");
+                    cachedModelStatus = "本地模型清单重试失败：" + modelException.Message;
+                }
+            }
+
             _lastCheckedUtc = DateTime.UtcNow;
             _status = $"远程配置检查失败，继续使用上一次有效配置：{ex.Message}";
+            if (!string.IsNullOrWhiteSpace(cachedModelStatus))
+                _status += " " + cachedModelStatus;
             _logger.LogWarning(ex, "远程配置更新失败；保留最后一份有效配置。");
             return _status;
         }
