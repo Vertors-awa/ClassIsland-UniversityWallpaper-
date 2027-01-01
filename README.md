@@ -104,7 +104,7 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 ## 壁纸切换动画
 
 - 壁纸切换采用 1200 ms 自适应缓动过渡：切换到校园壁纸时先过渡背景，再淡入主体；恢复原壁纸时先过渡背景，再淡出校园主体。介绍文字和图片署名嵌入同一张校园壁纸，并在主体蒙版中强制保留文字面板区域，使文字随对应壁纸整体显现/消失，不会提前切换、模糊或与图片错配。
-- 主体分割使用本地 U²-NetP ONNX 模型（当前约 4.36 MiB，Apache-2.0；模型来源为 [U²-Net](https://github.com/xuebinqin/U-2-Net)，ONNX 文件为 [rembg 官方 u2netp 发布资产](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)的镜像）。模型由仓库中的 `Data/Models/u2netp.onnx` 提供，不放入 CIPX。GitHub Actions 每周检查上游模型，并支持手动触发；首次合入同步工作流时会自动执行一次。工作流依次尝试 HF-Mirror、rembg 官方 GitHub Release、Hugging Face Hub，限制 20 MiB，并使用 ONNX Runtime 检查输入/输出张量契约后才提交模型和对应远程清单。插件拉取远程配置后同时启动模型更新；下载入口依次为 GitHub Contents API、jsDelivr、raw.githubusercontent.com。插件逐字节核对清单中的大小和 SHA-256，再验证 ONNX 输入/输出张量，最后原子替换本地模型；失败保留旧模型。图片不上传，推理在本机 CPU 完成。
+- 主体分割使用本地 U²-NetP ONNX 模型（当前约 4.36 MiB，Apache-2.0；模型来源为 [U²-Net](https://github.com/xuebinqin/U-2-Net)，ONNX 文件为 [rembg 官方 u2netp 发布资产](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)的镜像）。模型由仓库中的 `Data/Models/u2netp.onnx` 提供，不放入 CIPX。GitHub Actions 每周检查上游模型，并支持手动触发；首次合入同步工作流时会自动执行一次。工作流依次尝试 rembg 官方 GitHub Release、HF-Mirror、Hugging Face Hub，限制 20 MiB，并使用 ONNX Runtime 检查输入/输出张量契约后才提交模型和对应远程清单。插件拉取远程配置后同时启动模型更新；下载入口依次为 GitHub Contents API、jsDelivr、raw.githubusercontent.com。插件逐字节核对清单中的大小和 SHA-256，再验证 ONNX 输入/输出张量，最后原子替换本地模型；失败保留旧模型。图片不上传，推理在本机 CPU 完成。
 - 模型下载、校验或推理失败时自动退回普通平滑淡化；不会因此阻止壁纸切换或原壁纸恢复。模型更新随远程配置检查进行，默认每 6 小时检查配置和模型清单；模型哈希未变化时不重复下载。
 - 动画通过短暂设置桌面壁纸帧实现，不创建置顶覆盖窗口，不接管桌面图标、任务栏或鼠标输入。动画帧仅保存在插件临时目录，完成后清理。
 
