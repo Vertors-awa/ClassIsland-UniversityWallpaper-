@@ -60,6 +60,7 @@ public sealed class CampusContentService
     private static DateTime OpenverseUnavailableUntilUtc = DateTime.MinValue;
     private static DateTime CommonsUnavailableUntilUtc = DateTime.MinValue;
     private static readonly ConcurrentDictionary<string, DateTime> OfficialSourceCooldowns = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, (string Html, DateTime ExpiresUtc)> OfficialPageCache = new(StringComparer.OrdinalIgnoreCase);
 
 
     public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration)
@@ -472,10 +473,20 @@ public sealed class CampusContentService
 
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                timeout.CancelAfter(TimeSpan.FromSeconds(4));
-                var bytes = await SafeHttp.GetBytesAsync(pageUri.ToString(), 2_000_000, timeout.Token, requireImage: false);
-                var html = DecodeOfficialPage(bytes);
+                string html;
+                if (OfficialPageCache.TryGetValue(pageUri.ToString(), out var cachedPage) &&
+                    DateTime.UtcNow < cachedPage.ExpiresUtc)
+                {
+                    html = cachedPage.Html;
+                }
+                else
+                {
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                    var bytes = await SafeHttp.GetBytesAsync(pageUri.ToString(), 2_000_000, timeout.Token, requireImage: false);
+                    html = DecodeOfficialPage(bytes);
+                    OfficialPageCache[pageUri.ToString()] = (html, DateTime.UtcNow.AddHours(1));
+                }
                 if (Regex.IsMatch(html, "禁止下载|不得下载|禁止转载|未经许可不得转载|未经授权不得使用",
                     RegexOptions.IgnoreCase))
                 {
