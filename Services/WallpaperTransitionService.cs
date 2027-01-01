@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net.Http;
 using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,7 +39,6 @@ public sealed class WallpaperTransitionService
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _modelUpdateGate = new(1, 1);
     private string _activeModelSha256 = LegacyModelSha256;
-    private string _activeModelVersion = "legacy-u2netp";
 
     public WallpaperTransitionService(PluginOptions options, ILogger<WallpaperTransitionService> logger)
     {
@@ -287,7 +285,6 @@ public sealed class WallpaperTransitionService
                     Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(_modelPath, cancellationToken))).Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
                     _activeModelSha256 = expectedHash;
-                    _activeModelVersion = descriptor.Version;
                     return $"主体分割模型已是最新版本：{descriptor.Version}。";
                 }
             }
@@ -299,7 +296,7 @@ public sealed class WallpaperTransitionService
                 try
                 {
                     modelBytes = await SafeHttp.GetBytesAsync(source.Url, (int)ModelMaxBytes, cancellationToken,
-                        requireImage: false, accept: source.Accept, timeout: TimeSpan.FromMinutes(3));
+                        requireImage: false, accept: source.Accept, timeout: TimeSpan.FromSeconds(45));
                     if (modelBytes.Length != descriptor.SizeBytes)
                         throw new InvalidDataException($"模型大小不匹配：收到 {modelBytes.Length}，预期 {descriptor.SizeBytes} bytes。");
                     var actualHash = Convert.ToHexString(SHA256.HashData(modelBytes)).ToLowerInvariant();
@@ -351,7 +348,6 @@ public sealed class WallpaperTransitionService
                 }
 
                 _activeModelSha256 = expectedHash;
-                _activeModelVersion = descriptor.Version;
                 try { if (File.Exists(backupPath)) File.Delete(backupPath); } catch { }
                 _logger.LogInformation("主体分割模型更新成功：{Version}，SHA-256 {Sha256}", descriptor.Version, expectedHash);
                 return $"主体分割模型已更新：{descriptor.Version}（SHA-256 {expectedHash[..12]}…）。";
@@ -375,8 +371,6 @@ public sealed class WallpaperTransitionService
             if (root.TryGetProperty("Sha256", out var hash) && hash.ValueKind == JsonValueKind.String &&
                 hash.GetString() is string value && value.Length == 64 && value.All(Uri.IsHexDigit))
                 _activeModelSha256 = value.ToLowerInvariant();
-            if (root.TryGetProperty("Version", out var version) && version.ValueKind == JsonValueKind.String)
-                _activeModelVersion = version.GetString() ?? _activeModelVersion;
         }
         catch (Exception ex) { _logger.LogWarning(ex, "本地模型版本记录损坏；仍会使用旧模型哈希进行验证。"); }
     }
