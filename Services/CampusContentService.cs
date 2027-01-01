@@ -54,6 +54,9 @@ public sealed class CampusContentService
     private static readonly Uri MonoRollLicense = new("https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh");
     private static string LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
     private static string LastOpenverseDiagnostic = "Openverse 尚未检查。";
+    private static string LastCommonsDiagnostic = "Wikimedia Commons 尚未检查。";
+    private static DateTime OpenverseUnavailableUntilUtc = DateTime.MinValue;
+    private static DateTime CommonsUnavailableUntilUtc = DateTime.MinValue;
 
 
     public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration)
@@ -76,6 +79,7 @@ public sealed class CampusContentService
         _customSources.ResetDiagnostics();
         LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
         LastOpenverseDiagnostic = "Openverse 尚未检查。";
+        LastCommonsDiagnostic = "Wikimedia Commons 尚未检查。";
         try
         {
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
@@ -184,6 +188,9 @@ public sealed class CampusContentService
             if (_customSources.Settings.Data.EnableInternationalSources &&
                 !string.Equals(LastOpenverseDiagnostic, "Openverse 尚未检查。", StringComparison.Ordinal))
                 report.SourceDiagnostics.Add(LastOpenverseDiagnostic);
+            if (_customSources.Settings.Data.EnableInternationalSources &&
+                !string.Equals(LastCommonsDiagnostic, "Wikimedia Commons 尚未检查。", StringComparison.Ordinal))
+                report.SourceDiagnostics.Add(LastCommonsDiagnostic);
             report.FailureReason = $"已检查全部 {report.UniversitiesTried}/{report.UniversityCount} 所高校；发现 {report.ImagesFound} 个通过许可/标题初筛的图片候选，图片下载失败 {report.ImageDownloadFailures} 次，图片处理失败 {report.ImageProcessingFailures} 次。" +
                 (report.SourceDiagnostics.Count == 0 ? "没有来源诊断记录。" : "详细来源诊断：" + string.Join(" | ", report.SourceDiagnostics.TakeLast(8)));
         }
@@ -329,6 +336,11 @@ public sealed class CampusContentService
 
     private async Task<LicensedImage?> FindOpenverseImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
+        if (DateTime.UtcNow < OpenverseUnavailableUntilUtc)
+        {
+            LastOpenverseDiagnostic = $"Openverse：此前网络请求失败，暂缓重试至 {OpenverseUnavailableUntilUtc.ToLocalTime():HH:mm}。";
+            return null;
+        }
         try
         {
             var query = Uri.EscapeDataString($"\"{schoolName}\" campus");
@@ -403,7 +415,8 @@ public sealed class CampusContentService
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
-            LastOpenverseDiagnostic = "Openverse 请求/解析失败：" + DescribeException(ex);
+            OpenverseUnavailableUntilUtc = DateTime.UtcNow.AddHours(6);
+            LastOpenverseDiagnostic = "Openverse 请求/解析失败，6 小时内不重复触发超时请求：" + DescribeException(ex);
         }
         return null;
     }
@@ -427,6 +440,11 @@ public sealed class CampusContentService
 
         var openverseImage = await FindOpenverseImageAsync(schoolName, ct, excludedUrls);
         if (openverseImage is not null) return openverseImage;
+        if (DateTime.UtcNow < CommonsUnavailableUntilUtc)
+        {
+            LastCommonsDiagnostic = $"Wikimedia Commons：此前网络请求失败，暂缓重试至 {CommonsUnavailableUntilUtc.ToLocalTime():HH:mm}。";
+            return null;
+        }
         try
         {
         var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
@@ -434,7 +452,11 @@ public sealed class CampusContentService
                   "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=2400&format=json";
         var responseBody = await GetTextSafeAsync(url, 8_000_000, ct, "application/json");
         using var doc = JsonDocument.Parse(responseBody);
-        if (!doc.RootElement.TryGetProperty("query", out var query) || !query.TryGetProperty("pages", out var pages)) return null;
+        if (!doc.RootElement.TryGetProperty("query", out var query) || !query.TryGetProperty("pages", out var pages))
+        {
+            LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”没有返回匹配图片。";
+            return null;
+        }
         foreach (var page in pages.EnumerateObject())
         {
             if (!page.Value.TryGetProperty("imageinfo", out var infos) || infos.GetArrayLength() == 0) continue;
@@ -464,13 +486,19 @@ public sealed class CampusContentService
             var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() :
                 info.GetProperty("url").GetString();
             if (string.IsNullOrWhiteSpace(imageUrl) || excludedUrls?.Contains(imageUrl) == true) continue;
+            LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”选中“{fileTitle}”（许可 {license}）。";
             return new LicensedImage(fileTitle.Length > 0 ? fileTitle : "Wikimedia Commons image",
                 imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
                 license, Get("LicenseUrl"), artist, Get("Credit"), Get("AttributionRequired"));
         }
+        LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”返回结果，但没有图片通过分辨率、相关性和许可筛选。";
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch { /* Wikimedia is optional; continue with other schools and cached wallpapers. */ }
+        catch (Exception ex)
+        {
+            CommonsUnavailableUntilUtc = DateTime.UtcNow.AddHours(6);
+            LastCommonsDiagnostic = "Wikimedia Commons 请求/解析失败，6 小时内不重复触发超时请求：" + DescribeException(ex);
+        }
         return null;
     }
 
