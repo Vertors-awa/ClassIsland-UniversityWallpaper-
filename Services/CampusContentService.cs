@@ -35,14 +35,6 @@ public sealed class CampusResourceRefreshReport
 
 public sealed class CampusContentService
 {
-    private static readonly HttpClient Http = CreateClient();
-    private static HttpClient CreateClient()
-    {
-        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(35) };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("ClassIsland-UniversityWallpaper/0.2 (https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-)");
-        return client;
-    }
-
     public CampusResourceRefreshReport LastRefreshReport { get; private set; } = new();
 
     private readonly string _configFolder;
@@ -297,9 +289,8 @@ public sealed class CampusContentService
         {
         var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description) = 'zh') } SERVICE wikibase:label { bd:serviceParam wikibase:language 'zh,en'. } } LIMIT 3000";
         var url = "https://query.wikidata.org/sparql?format=json&query=" + Uri.EscapeDataString(query);
-        using var response = await Http.GetAsync(url, ct);
-        response.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var responseBody = await GetTextSafeAsync(url, 8_000_000, ct, "application/sparql-results+json,application/json");
+        using var doc = JsonDocument.Parse(responseBody);
         var online = new List<University>();
         foreach (var row in doc.RootElement.GetProperty("results").GetProperty("bindings").EnumerateArray())
         {
@@ -441,9 +432,8 @@ public sealed class CampusContentService
         var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
         var url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" + search +
                   "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=2400&format=json";
-        using var response = await Http.GetAsync(url, ct);
-        response.EnsureSuccessStatusCode();
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var responseBody = await GetTextSafeAsync(url, 8_000_000, ct, "application/json");
+        using var doc = JsonDocument.Parse(responseBody);
         if (!doc.RootElement.TryGetProperty("query", out var query) || !query.TryGetProperty("pages", out var pages)) return null;
         foreach (var page in pages.EnumerateObject())
         {
@@ -542,7 +532,7 @@ public sealed class CampusContentService
                 return _monoRollCache;
 
             // Verify the upstream module still describes the documented data format before parsing it.
-            var module = await Http.GetStringAsync(MonoRollModule, ct);
+            var module = await GetTextSafeAsync(MonoRollModule.ToString(), 2_000_000, ct);
             if (!module.Contains("galleryCollections", StringComparison.Ordinal) ||
                 !module.Contains("https://ooo.0x0.ooo/202", StringComparison.Ordinal))
             {
@@ -550,7 +540,7 @@ public sealed class CampusContentService
                 return _monoRollCache = new List<LicensedImage>();
             }
 
-            var gallery = await Http.GetStringAsync(MonoRollGallery, ct);
+            var gallery = await GetTextSafeAsync(MonoRollGallery.ToString(), 5_000_000, ct);
             var matches = System.Text.RegularExpressions.Regex.Matches(
                 gallery,
                 @"\[\s*""(?<author>(?:\\.|[^""])*)""\s*,\s*""(?<name>(?:\\.|[^""])*)""\s*,\s*""(?<path>(?:\\.|[^""])*)""\s*\]");
@@ -592,6 +582,13 @@ public sealed class CampusContentService
             return _monoRollCache ?? new List<LicensedImage>();
         }
         finally { MonoRollGate.Release(); }
+    }
+
+    private static async Task<string> GetTextSafeAsync(string address, int maxBytes, CancellationToken ct, string? accept = null)
+    {
+        var bytes = await SafeHttp.GetBytesAsync(address, maxBytes, ct, requireImage: false,
+            accept: accept, timeout: TimeSpan.FromSeconds(35));
+        return System.Text.Encoding.UTF8.GetString(bytes);
     }
 
     private async Task<string> CacheImageAsync(LicensedImage image, CancellationToken ct)
