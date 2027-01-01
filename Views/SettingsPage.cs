@@ -185,8 +185,33 @@ public sealed class SettingsPage : SettingsPageBase
         };
         RenderSources();
 
-        var refresh = new Button { Content = "立即获取并生成校园壁纸", HorizontalAlignment = HorizontalAlignment.Left };
-        refresh.Click += async (_, _) => { _status.Text = await _service.RefreshContentAsync() ? "已生成新校园壁纸。" : "获取失败或离线；将继续使用本地缓存。"; };
+        root.Children.Add(new TextBlock
+        {
+            Text = _settings.Data.InitialResourcePullCompleted
+                ? "资源已完成首次拉取。此后插件会按刷新间隔在后台静默更新壁纸与配套介绍；只有完整生成并保存新版本后才会切换，失败时保留当前可用版本。"
+                : "首次使用请手动拉取一次壁纸与介绍文字。完成后，插件才会按刷新间隔在后台静默更新资源；首次拉取前不会擅自联网获取校园图片。",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.72
+        });
+        var refresh = new Button
+        {
+            Content = _settings.Data.InitialResourcePullCompleted ? "立即手动更新壁纸与介绍" : "首次手动拉取壁纸与介绍",
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        refresh.Click += async (_, _) =>
+        {
+            refresh.IsEnabled = false;
+            _status.Text = "正在获取校园图片、介绍文字及来源许可信息…";
+            try
+            {
+                var ok = await _service.RefreshContentAsync(userInitiated: true);
+                _status.Text = ok
+                    ? "资源已完整拉取并缓存。壁纸与介绍文字作为同一版本管理；切换仅在课程状态允许时进行。后续更新将在后台静默执行。"
+                    : "拉取失败或当前网络不可用；未替换现有资源。请检查图片来源、网络连接及 ClassIsland 日志。";
+                refresh.Content = "立即手动更新壁纸与介绍";
+            }
+            catch (Exception ex) { _status.Text = "资源拉取失败：" + ex.Message; }
+            finally { refresh.IsEnabled = true; }
+        };
         root.Children.Add(refresh);
         Content = new ScrollViewer { Content = root };
     }
