@@ -43,7 +43,7 @@ public sealed class PluginSettings
         var folder = Path.Combine(configFolder, "Wallpapers");
         if (!Directory.Exists(folder)) return false;
         return Directory.EnumerateFiles(folder).Any(path =>
-            Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp" &&
+            (Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp") &&
             File.Exists(Path.ChangeExtension(path, ".source.json")));
     }
 
