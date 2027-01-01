@@ -1,8 +1,14 @@
 {
   "schemaVersion": 1,
-  "revision": 1,
-  "configVersion": "2027.01.01.1",
+  "revision": 2,
+  "configVersion": "2027.01.01.2",
   "universities": [],
   "sources": [],
-  "additionalBlockedImageTitleKeywords": []
+  "additionalBlockedImageTitleKeywords": [],
+  "model": {
+    "version": "u2netp-309c8469258d",
+    "sha256": "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8",
+    "sizeBytes": 4574861,
+    "sourceRevision": "edgetools/u2netp:main"
+  }
 }
