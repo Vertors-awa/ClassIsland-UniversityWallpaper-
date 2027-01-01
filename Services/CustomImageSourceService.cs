@@ -10,7 +10,7 @@ public sealed record SourceImage(string Title, string DownloadUrl, string Source
 
 public sealed class CustomImageSourceService
 {
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
+    
     private readonly PluginSettings _settings;
     public CustomImageSourceService(PluginSettings settings) => _settings = settings;
 
@@ -61,21 +61,8 @@ public sealed class CustomImageSourceService
 
     private static async Task<string> ReadSafeAsync(Uri uri, CancellationToken ct)
     {
-        for (var hop = 0; hop < 4; hop++)
-        {
-            using var response = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-            if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is not null)
-            {
-                uri = ValidateUri(response.Headers.Location.IsAbsoluteUri ? response.Headers.Location.ToString() : new Uri(uri, response.Headers.Location).ToString());
-                continue;
-            }
-            response.EnsureSuccessStatusCode();
-            if (response.Content.Headers.ContentLength is > 5_000_000) throw new InvalidOperationException("响应超过 5 MB。");
-            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-            if (bytes.Length > 5_000_000) throw new InvalidOperationException("响应超过 5 MB。");
-            return System.Text.Encoding.UTF8.GetString(bytes);
-        }
-        throw new InvalidOperationException("重定向次数过多。");
+        var bytes = await SafeHttp.GetBytesAsync(uri.ToString(), 5_000_000, ct, requireImage: false);
+        return System.Text.Encoding.UTF8.GetString(bytes);
     }
 
     private static IEnumerable<SourceImage> ParseFeed(string body, Uri page, SourceDefinition source)
