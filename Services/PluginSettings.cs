@@ -46,6 +46,8 @@ public sealed class PluginSettingsData
     public string PreferredLanguage { get; set; } = "zh";
     // Disabled by default so a mainland-first install never waits on international endpoints.
     public bool EnableInternationalSources { get; set; } = false;
+    // Official provincial admissions portals are scanned incrementally for university profile links.
+    public bool EnableProvincialAdmissionsSources { get; set; } = true;
     public List<SourceDefinition> Sources { get; set; } = new();
 }
 
