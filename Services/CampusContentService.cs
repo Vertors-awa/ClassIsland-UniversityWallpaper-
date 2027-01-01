@@ -68,7 +68,7 @@ public sealed class CampusContentService
 
     private async Task<List<University>> GetUniversitiesAsync(CancellationToken ct)
     {
-        var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description)=\\"zh\\") } SERVICE wikibase:label { bd:serviceParam wikibase:language \\"zh,en\\". } } LIMIT 500";
+        var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description) = 'zh') } SERVICE wikibase:label { bd:serviceParam wikibase:language 'zh,en'. } } LIMIT 500";
         var url = "https://query.wikidata.org/sparql?format=json&query=" + Uri.EscapeDataString(query);
         using var response = await Http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
