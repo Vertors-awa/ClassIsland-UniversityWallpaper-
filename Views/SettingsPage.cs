@@ -61,10 +61,13 @@ public sealed class SettingsPage : SettingsPageBase
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var on = new Button { Content = "测试：开启壁纸", MinWidth = 150 };
         var off = new Button { Content = "测试：关闭壁纸", MinWidth = 150 };
-        on.Click += (_, _) =>
+        on.Click += async (_, _) =>
         {
-            var ok = _service.StartTest();
-            _status.Text = ok ? "测试壁纸已开启或正在获取；进入准备上课或上课状态时会自动关闭。" : "开启失败：请确认全局自动管理已启用且当前不处于准备上课/上课状态。";
+            on.IsEnabled = false;
+            _status.Text = "正在获取校园图片并尝试切换壁纸…";
+            try { _status.Text = await _service.StartTestAsync(); }
+            catch (Exception ex) { _status.Text = "开启失败：" + ex.Message; }
+            finally { on.IsEnabled = true; }
         };
         off.Click += (_, _) =>
         {
