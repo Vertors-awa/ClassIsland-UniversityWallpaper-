@@ -10,63 +10,106 @@ public sealed record SourceImage(string Title, string DownloadUrl, string Source
 
 public sealed class CustomImageSourceService
 {
-    
     private readonly PluginSettings _settings;
     private readonly RemoteConfigurationService _remoteConfiguration;
+    private readonly object _diagnosticsLock = new();
+    private readonly List<string> _lastDiagnostics = new();
+
     public CustomImageSourceService(PluginSettings settings, RemoteConfigurationService remoteConfiguration)
     {
         _settings = settings;
         _remoteConfiguration = remoteConfiguration;
     }
+
     public PluginSettings Settings => _settings;
+
+    public IReadOnlyList<string> LastDiagnostics
+    {
+        get { lock (_diagnosticsLock) return _lastDiagnostics.ToArray(); }
+    }
+
+    public void ResetDiagnostics()
+    {
+        lock (_diagnosticsLock) _lastDiagnostics.Clear();
+    }
+
+    private void AddDiagnostic(string message)
+    {
+        lock (_diagnosticsLock)
+        {
+            _lastDiagnostics.Add(message);
+            if (_lastDiagnostics.Count > 300)
+                _lastDiagnostics.RemoveRange(0, _lastDiagnostics.Count - 300);
+        }
+    }
 
     public async Task<IReadOnlyList<SourceImage>> GetImagesAsync(string schoolName, CancellationToken ct)
     {
         var result = new List<SourceImage>();
         var remoteSources = _remoteConfiguration.Current.Sources.Where(x => x.Enabled).OrderBy(x => x.Order);
         var localSources = _settings.Data.Sources.Where(x => x.Enabled && !x.IsBuiltIn).OrderBy(x => x.Order);
+        var sources = remoteSources.Concat(localSources).ToList();
         var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
-        foreach (var source in remoteSources.Concat(localSources))
+
+        if (sources.Count == 0)
+            AddDiagnostic($"高校“{schoolName}”：没有启用远程或本地自定义图片来源。");
+
+        foreach (var source in sources)
         {
             ct.ThrowIfCancellationRequested();
+            var host = "(地址无效)";
             try
             {
                 var endpoint = source.Endpoint.Replace("{query}", Uri.EscapeDataString(schoolName), StringComparison.OrdinalIgnoreCase);
                 var uri = ValidateUri(endpoint);
+                host = uri.Host;
                 var body = await ReadSafeAsync(uri, ct);
-                IEnumerable<SourceImage> images = source.Kind.ToLowerInvariant() switch
+                var parsed = source.Kind.ToLowerInvariant() switch
                 {
-                    "feed" => ParseFeed(body, uri, source),
-                    "json" => ParseJson(body, uri, source),
-                    "website" => ParseWebsite(body, uri, source),
-                    _ => Array.Empty<SourceImage>()
+                    "feed" => ParseFeed(body, uri, source).ToList(),
+                    "json" => ParseJson(body, uri, source).ToList(),
+                    "website" => ParseWebsite(body, uri, source).ToList(),
+                    _ => new List<SourceImage>()
                 };
-                result.AddRange(images.Where(IsAcceptable).Where(image =>
-                    !blockedKeywords.Any(keyword => image.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase))));
+
+                var accepted = new List<SourceImage>();
+                var rejectedReasons = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var image in parsed)
+                {
+                    var reason = GetRejectionReason(image);
+                    if (reason is null && blockedKeywords.Any(keyword =>
+                            image.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+                        reason = "命中远程拒绝关键词";
+
+                    if (reason is null)
+                        accepted.Add(image);
+                    else
+                        rejectedReasons[reason] = rejectedReasons.GetValueOrDefault(reason) + 1;
+                }
+
+                AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}” ({host})：请求成功，解析 {parsed.Count} 项，许可/安全筛选通过 {accepted.Count} 项，拒绝 {parsed.Count - accepted.Count} 项" +
+                    (rejectedReasons.Count == 0 ? "。" : "；拒绝原因：" +
+                     string.Join("、", rejectedReasons.Select(x => $"{x.Key} {x.Value} 项")) + "。"));
+
+                result.AddRange(accepted);
                 if (result.Count > 0) break;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch { }
+            catch (Exception ex)
+            {
+                AddDiagnostic($"高校“{schoolName}” / 来源“{source.Name}” ({host})：请求或解析失败：{DescribeException(ex)}");
+            }
         }
+
         return result;
     }
 
     private static Uri ValidateUri(string value)
     {
-        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")) throw new InvalidOperationException("仅允许 HTTP/HTTPS。");
-        var host = uri.DnsSafeHost.ToLowerInvariant();
-        if (host == "localhost" || host.EndsWith(".localhost") || host.EndsWith(".local") ||
-            System.Net.IPAddress.TryParse(host, out var ip) && (System.Net.IPAddress.IsLoopback(ip) || IsPrivate(ip)))
-            throw new InvalidOperationException("禁止访问本机或内网地址。");
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("https" or "http") || string.IsNullOrWhiteSpace(uri.Host))
+            throw new InvalidOperationException("来源地址必须是有效的 HTTP/HTTPS 绝对 URL。");
         return uri;
-    }
-
-    private static bool IsPrivate(System.Net.IPAddress ip)
-    {
-        var b = ip.GetAddressBytes();
-        return ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
-            (b[0] == 10 || b[0] == 127 || b[0] == 0 || b[0] == 169 && b[1] == 254 ||
-             b[0] == 172 && b[1] >= 16 && b[1] <= 31 || b[0] == 192 && b[1] == 168);
     }
 
     private static async Task<string> ReadSafeAsync(Uri uri, CancellationToken ct)
@@ -117,7 +160,8 @@ public sealed class CustomImageSourceService
         var root = doc.RootElement;
         if (root.ValueKind == JsonValueKind.Array)
         {
-            foreach (var item in root.EnumerateArray()) if (TryJsonImage(item, page, source, out var image)) yield return image;
+            foreach (var item in root.EnumerateArray())
+                if (TryJsonImage(item, page, source, out var image)) yield return image;
         }
         else if (root.ValueKind == JsonValueKind.Object)
         {
@@ -138,8 +182,15 @@ public sealed class CustomImageSourceService
     {
         image = null!;
         var url = GetPath(item, source.ImageUrlPath);
-        if (url is null || url.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(url.Value.GetString())) return false;
-        string Value(string path) { var v = GetPath(item, path); return v is null ? "" : v.Value.ValueKind == JsonValueKind.String ? v.Value.GetString() ?? "" : v.Value.ToString(); }
+        if (url is null || url.Value.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(url.Value.GetString())) return false;
+
+        string Value(string path)
+        {
+            var v = GetPath(item, path);
+            return v is null ? "" : v.Value.ValueKind == JsonValueKind.String ? v.Value.GetString() ?? "" : v.Value.ToString();
+        }
+
         image = new SourceImage(Value(source.TitlePath), new Uri(page, url.Value.GetString()!).ToString(),
             Value(source.SourcePagePath) is { Length: > 0 } link ? new Uri(page, link).ToString() : page.ToString(),
             Value(source.LicensePath), Value(source.LicenseUrlPath), Value(source.ArtistPath), "", "");
@@ -157,28 +208,56 @@ public sealed class CustomImageSourceService
         return current;
     }
 
-    private static string? Meta(string html, string key)
-    {
-        var pattern = "<meta\\b(?=[^>]*(?:property|name)=['\\\"]" + Regex.Escape(key) + "['\\\"])[^>]*content=['\\\"]([^'\\\"]+)";
-        var match = Regex.Match(html, pattern, RegexOptions.IgnoreCase);
-        return match.Success ? WebUtility.HtmlDecode(match.Groups[1].Value) : null;
-    }
     private static string? ExtractImage(string html)
     {
         var match = Regex.Match(html, "<img\\b[^>]*src=['\\\"]([^'\\\"]+)", RegexOptions.IgnoreCase);
         return match.Success ? WebUtility.HtmlDecode(match.Groups[1].Value) : null;
     }
+
     private static string FindMeta(XElement item, string key) =>
         item.Descendants().FirstOrDefault(x => x.Name.LocalName.Equals(key, StringComparison.OrdinalIgnoreCase))?.Value ?? "";
-    private static bool IsAcceptable(SourceImage image)
+
+    private static string? GetRejectionReason(SourceImage image)
     {
-        var license = image.License;
+        var license = image.License?.Trim() ?? "";
         var open = new[] { "CC BY 2.0", "CC BY 3.0", "CC BY 4.0", "CC BY-SA 2.0", "CC BY-SA 3.0", "CC BY-SA 4.0", "CC0" }
             .Any(prefix => license.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) ||
-            license.Contains("public domain", StringComparison.OrdinalIgnoreCase) || license.Contains("公有领域", StringComparison.OrdinalIgnoreCase);
-        var requiresCredit = license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase);
-        if (!open || requiresCredit && string.IsNullOrWhiteSpace(image.Artist)) return false;
-        try { _ = ValidateUri(image.DownloadUrl); _ = ValidateUri(image.SourcePage); return true; }
-        catch { return false; }
+            license.Contains("public domain", StringComparison.OrdinalIgnoreCase) ||
+            license.Contains("公有领域", StringComparison.OrdinalIgnoreCase);
+        if (!open) return string.IsNullOrWhiteSpace(license) ? "缺少许可信息" : $"不支持的许可“{license}”";
+        if (license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) &&
+            string.IsNullOrWhiteSpace(image.Artist))
+            return "CC BY/CC BY-SA 缺少作者署名";
+
+        if (!Uri.TryCreate(image.DownloadUrl, UriKind.Absolute, out var download) ||
+            download.Scheme is not ("https" or "http"))
+            return "图片 URL 无效或协议不受支持";
+        if (!Uri.TryCreate(image.SourcePage, UriKind.Absolute, out var page) ||
+            page.Scheme is not ("https" or "http"))
+            return "来源页面 URL 无效或协议不受支持";
+
+        if (IPAddress.TryParse(download.DnsSafeHost.Trim('[', ']'), out var address) &&
+            (IPAddress.IsLoopback(address) || address.IsIPv6LinkLocal || address.IsIPv6SiteLocal ||
+             address.IsIPv6Multicast || address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork &&
+             (address.GetAddressBytes()[0] == 10 || address.GetAddressBytes()[0] == 172 &&
+              address.GetAddressBytes()[1] is >= 16 and <= 31 || address.GetAddressBytes()[0] == 192 &&
+              address.GetAddressBytes()[1] == 168)))
+            return "图片 URL 指向本机或内网地址";
+
+        return null;
+    }
+
+    private static string DescribeException(Exception ex)
+    {
+        var parts = new List<string>();
+        for (var current = ex; current is not null; current = current.InnerException!)
+        {
+            var detail = current.Message;
+            if (current is HttpRequestException http && http.StatusCode is not null)
+                detail += $"（HTTP {(int)http.StatusCode}）";
+            parts.Add($"{current.GetType().Name}: {detail}");
+            if (current.InnerException is null) break;
+        }
+        return string.Join(" → ", parts);
     }
 }
