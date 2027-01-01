@@ -89,7 +89,9 @@ public sealed class LessonWallpaperService : IHostedService
             return "测试壁纸已通过平滑动画切换。";
         }
 
-        var refreshed = await RefreshContentAsync(userInitiated: true);
+        // Test mode may fetch a temporary resource, but it must not satisfy the explicit
+        // first-pull requirement that unlocks background silent updates.
+        var refreshed = await RefreshContentAsync();
         if (!refreshed)
             return "开启失败：未找到可用校园图片。请配置可访问且具有合规许可的图片来源，或启用可访问的国际来源；详情请查看 ClassIsland 日志。";
 
