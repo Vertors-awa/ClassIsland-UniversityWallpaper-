@@ -50,6 +50,7 @@ public sealed class LessonWallpaperService : IHostedService
     public bool AutomaticEnabled => _settings.Data.AutomaticWallpaperEnabled;
     public CampusResourceRefreshReport LastRefreshReport => _content.LastRefreshReport;
     public bool? LastRefreshWasApplied { get; private set; }
+    public bool HasUsableCachedWallpaper => _wallpaper.GetLatestWallpaperPath() is not null;
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
