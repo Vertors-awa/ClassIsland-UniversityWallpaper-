@@ -17,6 +17,7 @@ public sealed class LessonWallpaperService : IHostedService
     private readonly INotificationHostService _notifications;
     private readonly ILogger<LessonWallpaperService> _logger;
     private readonly WallpaperController _wallpaper;
+    private readonly WallpaperTransitionService _transitions;
     private readonly CampusContentService _content;
     private readonly PluginSettings _settings;
     private readonly RemoteConfigurationService _remoteConfiguration;
@@ -32,6 +33,8 @@ public sealed class LessonWallpaperService : IHostedService
         PluginSettings settings,
         CampusContentService content,
         RemoteConfigurationService remoteConfiguration,
+        WallpaperController wallpaper,
+        WallpaperTransitionService transitions,
         ILogger<LessonWallpaperService> logger)
     {
         _lessons = lessons;
@@ -40,7 +43,8 @@ public sealed class LessonWallpaperService : IHostedService
         _settings = settings;
         _content = content;
         _remoteConfiguration = remoteConfiguration;
-        _wallpaper = new WallpaperController(options.ConfigFolder, logger);
+        _wallpaper = wallpaper;
+        _transitions = transitions;
     }
 
     public bool AutomaticEnabled => _settings.Data.AutomaticWallpaperEnabled;
@@ -75,10 +79,11 @@ public sealed class LessonWallpaperService : IHostedService
 
         _suppressUntilNextStateChange = false;
         _testMode = true;
-        if (_wallpaper.ApplyLatest())
+        var latest = _wallpaper.GetLatestWallpaperPath();
+        if (latest is not null && await _transitions.ApplyCampusAsync(_wallpaper, latest))
         {
             _showingPluginWallpaper = true;
-            return "测试壁纸已切换。";
+            return "测试壁纸已通过平滑动画切换。";
         }
 
         var refreshed = await RefreshContentAsync();
@@ -91,10 +96,11 @@ public sealed class LessonWallpaperService : IHostedService
             return "壁纸已生成，但课程状态或全局管理状态已阻止应用。";
         }
 
-        if (_wallpaper.ApplyLatest())
+        latest = _wallpaper.GetLatestWallpaperPath();
+        if (latest is not null && await _transitions.ApplyCampusAsync(_wallpaper, latest))
         {
             _showingPluginWallpaper = true;
-            return "测试壁纸已生成并切换。";
+            return "测试壁纸已生成并通过平滑动画切换。";
         }
 
         return "壁纸文件已生成，但 Windows 应用壁纸失败。请查看 ClassIsland 日志。";
@@ -138,7 +144,7 @@ public sealed class LessonWallpaperService : IHostedService
                 var canShow = _settings.Data.AutomaticWallpaperEnabled &&
                               !_suppressUntilNextStateChange && !MustRestoreNow() &&
                               (_testMode || _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool);
-                if (canShow && _wallpaper.ApplyLatest()) _showingPluginWallpaper = true;
+                if (canShow) _ = ApplyLatestAnimatedAsync();
                 return true;
             }
             _settings.Data.LastContentRefreshUtc = DateTime.UtcNow;
@@ -291,14 +297,17 @@ public sealed class LessonWallpaperService : IHostedService
     private bool ApplyLatest()
     {
         if (_showingPluginWallpaper) return true;
-        if (_wallpaper.ApplyLatest())
-        {
-            _showingPluginWallpaper = true;
-            return true;
-        }
-        // 自动状态同步不阻塞主线程；无缓存时后台获取，不能将“已排队”当作成功。
+        var latest = _wallpaper.GetLatestWallpaperPath();
+        if (latest is not null) { _ = ApplyLatestAnimatedAsync(); return true; }
         _ = RefreshAndApplyAsync();
         return false;
+    }
+
+    private async Task ApplyLatestAnimatedAsync()
+    {
+        var latest = _wallpaper.GetLatestWallpaperPath();
+        if (latest is null) return;
+        if (await _transitions.ApplyCampusAsync(_wallpaper, latest)) _showingPluginWallpaper = true;
     }
 
     private async Task RefreshAndApplyAsync()
@@ -309,11 +318,21 @@ public sealed class LessonWallpaperService : IHostedService
     private bool RestoreOriginal()
     {
         if (!_showingPluginWallpaper && !_wallpaper.HasBackup) return true;
-        if (_wallpaper.Restore())
+        var original = _wallpaper.GetOriginalBackupImagePath();
+        if (original is null)
         {
-            _showingPluginWallpaper = false;
-            return true;
+            var restored = _wallpaper.Restore();
+            if (restored) _showingPluginWallpaper = false;
+            return restored;
         }
-        return false;
+        _ = RestoreOriginalAnimatedAsync(original);
+        return true;
+    }
+
+    private async Task RestoreOriginalAnimatedAsync(string original)
+    {
+        var ok = await _transitions.RestoreOriginalAsync(_wallpaper, original);
+        if (ok && _wallpaper.Restore()) _showingPluginWallpaper = false;
+        else _logger.LogWarning("壁纸动画恢复未完成；将执行直接恢复以确保原壁纸优先。");
     }
 }

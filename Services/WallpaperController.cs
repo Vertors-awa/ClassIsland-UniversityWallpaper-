@@ -38,11 +38,37 @@ public sealed class WallpaperController
         _backupImageBase = Path.Combine(configFolder, "original-wallpaper.backup");
         _logger = logger; Directory.CreateDirectory(_wallpapersFolder);
     }
+    public string? GetLatestWallpaperPath() => Directory.Exists(_wallpapersFolder)
+        ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsSupportedImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+        : null;
+
+    public string? GetCurrentWallpaperPath()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var buffer = new StringBuilder(MaxPath);
+        return SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0) ? buffer.ToString() : null;
+    }
+
+    public string? GetOriginalBackupImagePath()
+    {
+        try
+        {
+            if (!File.Exists(_backupFile)) return null;
+            var backup = JsonSerializer.Deserialize<WallpaperBackup>(File.ReadAllText(_backupFile));
+            return !string.IsNullOrWhiteSpace(backup?.BackupImagePath) && File.Exists(backup.BackupImagePath)
+                ? backup.BackupImagePath
+                : !string.IsNullOrWhiteSpace(backup?.Path) && File.Exists(backup.Path) ? backup.Path : null;
+        }
+        catch { return null; }
+    }
+
+    public void PrepareForTransition() => CaptureOriginalIfNeeded();
+    public bool ApplyTransitionFrame(string path) => OperatingSystem.IsWindows() && File.Exists(path) && SetWallpaper(path);
+
     public bool ApplyLatest()
     {
         if (!OperatingSystem.IsWindows()) return false;
-        var image = Directory.EnumerateFiles(_wallpapersFolder).Where(IsSupportedImage)
-            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+        var image = GetLatestWallpaperPath();
         if (image is null) { _logger.LogWarning("壁纸目录中没有图片：{Folder}", _wallpapersFolder); return false; }
         try
         {
