@@ -41,5 +41,5 @@ jobs:
           git commit -m "chore(model): sync verified U2-NetP weights and manifest"
           git push origin "HEAD:${GITHUB_REF_NAME}"
           # Invalidate jsDelivr's immutable-looking branch cache after publishing new bytes.
-          curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@main/Data/Models/u2netp.onnx" || true
-          curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@main/Data/remote-config.json" || true
+          curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@${GITHUB_REF_NAME}/Data/Models/u2netp.onnx" || true
+          curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@${GITHUB_REF_NAME}/Data/remote-config.json" || true
