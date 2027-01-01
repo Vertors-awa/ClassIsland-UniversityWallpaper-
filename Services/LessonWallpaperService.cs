@@ -59,7 +59,7 @@ public sealed class LessonWallpaperService : IHostedService
         return Task.CompletedTask;
     }
 
-    public bool StartTest()
+    public bool AutomaticEnabled => _settings.Data.AutomaticWallpaperEnabled;\n\n    public bool StartTest()
     {
         if (!_settings.Data.AutomaticWallpaperEnabled || MustRestoreNow()) return false;
         _suppressUntilNextStateChange = false;
