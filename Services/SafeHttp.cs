@@ -2,7 +2,6 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.Http;
-using System.Security.Authentication;
 
 namespace ClassIsland.UniversityWallpaper.Services;
 
@@ -59,8 +58,9 @@ internal static class SafeHttp
             if (response.Content.Headers.ContentLength is long length && length > maxBytes)
                 throw new InvalidDataException($"响应大小 {length} bytes 超过限制 {maxBytes} bytes。");
             if (requireImage && response.Content.Headers.ContentType?.MediaType is string media &&
-                !media.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException($"服务器返回的媒体类型为 {media}，不是图片。");
+                !media.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
+                !media.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"服务器返回的媒体类型为 {media}，不是图片或通用二进制流。");
 
             await using var input = await response.Content.ReadAsStreamAsync(requestToken);
             using var output = new MemoryStream();
