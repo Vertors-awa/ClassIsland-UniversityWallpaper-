@@ -44,16 +44,36 @@ jobs:
           # (for example, the first run after the PR merge publishes the feature-branch copy to main).
           curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@${GITHUB_REF_NAME}/Data/Models/u2netp.onnx" || true
           curl --fail --silent --show-error --retry 2 "https://purge.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@${GITHUB_REF_NAME}/Data/remote-config.json" || true
-      - name: Verify GitHub Contents API raw download route
+      - name: Verify repository model download routes
         shell: bash
         run: |
           expected=$(python -c "import json; print(json.load(open('Data/remote-config.json', encoding='utf-8'))['model']['sha256'])")
-          curl --fail --silent --show-error --location --max-time 90 \
-            -H "Accept: application/vnd.github.raw+json" \
-            -H "User-Agent: ClassIsland-UniversityWallpaper-ModelSync/1.0" \
-            -o "$RUNNER_TEMP/u2netp-api.onnx" \
-            -w "GitHub Contents API final URL: %{url_effective}\\n" \
-            "https://api.github.com/repos/Vertors-awa/ClassIsland-UniversityWallpaper-/contents/Data/Models/u2netp.onnx?ref=${GITHUB_REF_NAME}"
-          actual=$(sha256sum "$RUNNER_TEMP/u2netp-api.onnx" | awk '{print $1}')
-          test "$actual" = "$expected"
-          echo "GitHub Contents API returned the exact model bytes ($actual)."
+          api_url="https://api.github.com/repos/Vertors-awa/ClassIsland-UniversityWallpaper-/contents/Data/Models/u2netp.onnx?ref=${GITHUB_REF_NAME}"
+          jsdelivr_url="https://cdn.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@${GITHUB_REF_NAME}/Data/Models/u2netp.onnx"
+          raw_url="https://raw.githubusercontent.com/Vertors-awa/ClassIsland-UniversityWallpaper-/${GITHUB_REF_NAME}/Data/Models/u2netp.onnx"
+
+          verify_route() {
+            name="$1"
+            url="$2"
+            output="$RUNNER_TEMP/u2netp-$name.onnx"
+            shift 2
+            if curl --fail --silent --show-error --location --max-time 90 \
+              -H "User-Agent: ClassIsland-UniversityWallpaper-ModelSync/1.1" "$@" \
+              -o "$output" -w "$name final URL: %{url_effective}\\n" "$url"; then
+              actual=$(sha256sum "$output" | awk '{print $1}')
+              if [ "$actual" = "$expected" ]; then
+                echo "$name returned the exact model bytes ($actual)."
+                return 0
+              fi
+              echo "::warning::$name returned a SHA-256 mismatch ($actual); expected $expected"
+            else
+              echo "::warning::$name route is unavailable from this GitHub Actions runner."
+            fi
+            return 1
+          }
+
+          # The Contents API is the required primary route. CDN routes are probed
+          # independently so their availability is visible without making them mandatory.
+          verify_route "github-api" "$api_url" -H "Accept: application/vnd.github.raw+json"
+          verify_route "jsdelivr" "$jsdelivr_url" || true
+          verify_route "raw-github" "$raw_url" || true
