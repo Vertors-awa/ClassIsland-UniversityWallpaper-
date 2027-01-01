@@ -56,7 +56,7 @@ public sealed class CampusContentService
                 history.Add(school.Id);
                 SaveHistory(history);
                 File.WriteAllText(Path.ChangeExtension(output, ".source.json"),
-                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, image.Title, image.SourceUrl, image.License, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
+                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, image.Title, image.DownloadUrl, image.License, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
                     new JsonSerializerOptions { WriteIndented = true }));
                 return output;
             }
@@ -81,7 +81,7 @@ public sealed class CampusContentService
             var name = row.GetProperty("schoolLabel").GetProperty("value").GetString() ?? "";
             var city = row.TryGetProperty("cityLabel", out var c) ? c.GetProperty("value").GetString() : null;
             if (id.Length > 0 && name.Length > 1 && !name.StartsWith("Q", StringComparison.Ordinal))
-                list.Add(new University(id, name, city ?? "中国大陆", "来自 Wikidata 的高校实体条目", idUrl));
+                var description = row.TryGetProperty("description", out var d) ? d.GetProperty("value").GetString() : null;\n                list.Add(new University(id, name, city ?? "中国大陆", description ?? "中国大陆高等教育机构", idUrl));
         }
         return list.DistinctBy(x => x.Id).ToList();
     }
@@ -173,8 +173,5 @@ public sealed class CampusContentService
     private static string SafeName(string value) => string.Concat(value.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
     private static string StripHtml(string value) => System.Text.RegularExpressions.Regex.Replace(value, "<.*?>", "").Trim();
     private sealed record University(string Id, string Name, string Location, string Description, string Source);
-    private sealed record LicensedImage(string Title, string SourceUrl, string SourceUrlPage, string License, string Artist, string Credit, string AttributionRequired)
-    {
-        public string SourceUrl => SourceUrlPage;
-    }
+    private sealed record LicensedImage(string Title, string DownloadUrl, string SourcePage, string License, string Artist, string Credit, string AttributionRequired);
 }
