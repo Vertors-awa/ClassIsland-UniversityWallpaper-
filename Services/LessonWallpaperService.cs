@@ -130,11 +130,12 @@ public sealed class LessonWallpaperService : IHostedService
         }
     }
 
-    public async Task<bool> RefreshContentAsync(bool userInitiated = false)
+    public async Task<bool> RefreshContentAsync(bool userInitiated = false, bool onlyIfDue = false)
     {
         await _refreshLock.WaitAsync();
         try
         {
+            if (onlyIfDue && !ShouldRefreshContent()) return false;
             var path = await _content.RefreshAsync(CancellationToken.None);
             if (!string.IsNullOrWhiteSpace(path))
             {
@@ -197,7 +198,7 @@ public sealed class LessonWallpaperService : IHostedService
         try
         {
             if (ShouldRefreshContent())
-                await RefreshContentAsync().ConfigureAwait(false);
+                await RefreshContentAsync(onlyIfDue: true).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
