@@ -23,8 +23,7 @@ public sealed class PluginSettings
         // Migrate existing installations that already fetched campus resources before
         // the explicit first-pull gate was introduced.
         var migratedInitialPull = false;
-        if (!Data.InitialResourcePullCompleted &&
-            (Data.LastContentRefreshUtc is not null || HasExistingPairedWallpaper(configFolder)))
+        if (!Data.InitialResourcePullCompleted && HasExistingPairedWallpaper(configFolder))
         {
             Data.InitialResourcePullCompleted = true;
             migratedInitialPull = true;
@@ -42,9 +41,23 @@ public sealed class PluginSettings
     {
         var folder = Path.Combine(configFolder, "Wallpapers");
         if (!Directory.Exists(folder)) return false;
-        return Directory.EnumerateFiles(folder).Any(path =>
-            (Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp") &&
-            File.Exists(Path.ChangeExtension(path, ".source.json")));
+        foreach (var path in Directory.EnumerateFiles(folder))
+        {
+            if (Path.GetExtension(path).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".bmp"))
+                continue;
+            var metadataPath = Path.ChangeExtension(path, ".source.json");
+            try
+            {
+                if (!File.Exists(metadataPath) || new FileInfo(path).Length == 0 ||
+                    new FileInfo(metadataPath).Length == 0 || new FileInfo(metadataPath).Length > 1024 * 1024)
+                    continue;
+                using var metadata = JsonDocument.Parse(File.ReadAllText(metadataPath));
+                if (metadata.RootElement.ValueKind == JsonValueKind.Object)
+                    return true;
+            }
+            catch { /* Ignore incomplete or corrupt legacy resource pairs. */ }
+        }
+        return false;
     }
 
     public string ConfigFolder { get; }
