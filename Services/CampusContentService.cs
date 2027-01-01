@@ -197,7 +197,7 @@ public sealed class CampusContentService
                 .Where(path => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp")
                 .Where(path => File.Exists(Path.ChangeExtension(path, ".source.json")) && new FileInfo(path).Length > 0)
                 .OrderByDescending(File.GetLastWriteTimeUtc)
-                .Select(Path.GetFileName)
+                .Select(path => Path.GetFileName(path))
                 .FirstOrDefault();
         }
 
