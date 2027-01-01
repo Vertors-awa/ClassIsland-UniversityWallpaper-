@@ -23,7 +23,7 @@ namespace ClassIsland.UniversityWallpaper.Services;
 public sealed class WallpaperTransitionService
 {
     private const int DurationMs = 1200;
-    private const int FrameCount = 12;
+    private const int FrameCount = 24;
     private const long ModelMaxBytes = 20 * 1024 * 1024;
     private const string ModelSha256 = "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
     private const string ModelUrl = "https://huggingface.co/edgetools/u2netp/resolve/main/u2netp.onnx";
