@@ -22,7 +22,7 @@ public sealed class LessonWallpaperService : IHostedService
     private bool _showingPluginWallpaper;
     private bool _testMode;
     private bool _suppressUntilNextStateChange;
-    private Task? _initialRefresh;
+    private int _refreshing;
 
     public LessonWallpaperService(
         ILessonsService lessons,
@@ -132,6 +132,10 @@ public sealed class LessonWallpaperService : IHostedService
                 break;
         }
     }
+
+    private bool ShouldRefreshContent() =>
+        _settings.Data.LastContentRefreshUtc is null ||
+        DateTime.UtcNow - _settings.Data.LastContentRefreshUtc.Value >= TimeSpan.FromHours(Math.Clamp(_settings.Data.RefreshIntervalHours, 1, 168));
 
     private bool MustRestoreNow() => _lessons.CurrentState == TimeState.OnClass || MustRestoreForPrepare();
 
