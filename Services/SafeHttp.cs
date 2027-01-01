@@ -42,7 +42,7 @@ internal static class SafeHttp
             using var output = new MemoryStream();
             var buffer = new byte[81920];
             int read;
-            while ((read = await input.ReadAsync(buffer, ct)) > 0)
+            while ((read = await input.ReadAsync(buffer, requestToken)) > 0)
             {
                 if (output.Length + read > maxBytes) throw new InvalidDataException("响应超过大小限制。");
                 output.Write(buffer, 0, read);
