@@ -240,6 +240,7 @@ public sealed class SettingsPage : SettingsPageBase
                         $"是否要求署名：{(report.AttributionRequired ? "是" : "否/来源未标明")}\n" +
                         $"介绍元数据：{(report.MetadataSaved ? "已保存" : "未确认")}\n" +
                         $"资源缓存：已保存完整壁纸与配套介绍\n" +
+                        $"来源诊断：\n{(report.SourceDiagnostics.Count == 0 ? "无额外诊断" : string.Join("\n", report.SourceDiagnostics.TakeLast(8)))}\n" +
                         applyText;
                     _status.Text = "拉取成功。壁纸图片与介绍文字已作为同一资源版本缓存。";
                     resourceDescription.Text = "资源已完成首次拉取。此后插件会按刷新间隔在后台静默更新壁纸与配套介绍；只有完整生成并保存新版本后才会切换，失败时保留当前可用版本。";
@@ -257,6 +258,10 @@ public sealed class SettingsPage : SettingsPageBase
                         "可能原因：网络/来源不可达、来源未返回图片、图片分辨率不足、许可信息不完整或图片筛选未通过。\n" +
                         $"高校目录：{report.UniversityCount} 所\n" +
                         $"已尝试高校：{report.UniversitiesTried} 所\n" +
+                        $"通过许可/标题初筛的图片候选：{report.ImagesFound} 项\n" +
+                        $"图片下载失败：{report.ImageDownloadFailures} 次\n" +
+                        $"图片处理失败：{report.ImageProcessingFailures} 次\n" +
+                        $"来源诊断：\n{(report.SourceDiagnostics.Count == 0 ? "无额外诊断" : string.Join("\n", report.SourceDiagnostics.TakeLast(12)))}\n" +
                         cacheText;
                     _status.Text = "拉取失败。首次拉取尚未完成，后台静默更新不会因此启用。";
                 }
