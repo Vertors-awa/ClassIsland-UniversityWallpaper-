@@ -15,7 +15,7 @@ public sealed class WallpaperController
     private const string DesktopKey = @"Control Panel\Desktop";
     private readonly string _wallpapersFolder, _backupFile, _backupImageBase;
     private readonly ILogger _logger;
-    public bool HasBackup => File.Exists(_backupFile);
+    public bool HasBackup => File.Exists(_backupFile);\n    public bool HasAvailableWallpaper => Directory.Exists(_wallpapersFolder) && Directory.EnumerateFiles(_wallpapersFolder).Any(IsSupportedImage);
     public WallpaperController(string configFolder, ILogger logger)
     {
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
