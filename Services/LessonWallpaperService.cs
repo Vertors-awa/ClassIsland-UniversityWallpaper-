@@ -138,7 +138,7 @@ public sealed class LessonWallpaperService : IHostedService
         try
         {
             if (onlyIfDue && !ShouldRefreshContent()) return false;
-            LastRefreshWasApplied = false;
+            LastRefreshWasApplied = null;
             var path = await _content.RefreshAsync(CancellationToken.None);
             if (!string.IsNullOrWhiteSpace(path))
             {
