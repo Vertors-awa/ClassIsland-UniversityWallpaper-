@@ -61,6 +61,7 @@ public sealed class CampusContentService
     private static readonly Uri MonoRollGallery = new("https://exam.thisis.host/config/gallery.js");
     private static readonly Uri MonoRollLicense = new("https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh");
     private static string LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
+    private static string LastOpenverseDiagnostic = "Openverse 尚未检查。";
 
 
     public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration)
@@ -179,6 +180,8 @@ public sealed class CampusContentService
             report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
             if (!string.IsNullOrWhiteSpace(LastMonoRollDiagnostic))
                 report.SourceDiagnostics.Add(LastMonoRollDiagnostic);
+            if (!string.IsNullOrWhiteSpace(LastOpenverseDiagnostic))
+                report.SourceDiagnostics.Add(LastOpenverseDiagnostic);
             report.FailureReason = $"已检查全部 {report.UniversitiesTried}/{report.UniversityCount} 所高校；发现 {report.ImagesFound} 个通过许可/标题初筛的图片候选，图片下载失败 {report.ImageDownloadFailures} 次，图片处理失败 {report.ImageProcessingFailures} 次。" +
                 (report.SourceDiagnostics.Count == 0 ? "没有来源诊断记录。" : "详细来源诊断：" + string.Join(" | ", report.SourceDiagnostics.TakeLast(8)));
         }
@@ -323,6 +326,86 @@ public sealed class CampusContentService
             .ToList();
     }
 
+    private async Task<LicensedImage?> FindOpenverseImageAsync(string schoolName, CancellationToken ct)
+    {
+        try
+        {
+            var query = Uri.EscapeDataString($"\"{schoolName}\" campus");
+            var endpoint = "https://api.openverse.org/v1/images/?q=" + query +
+                "&license=cc-by,cc-by-sa,cc0&category=photograph&aspect_ratio=wide&size=large&page_size=20";
+            var bytes = await SafeHttp.GetBytesAsync(endpoint, 5_000_000, ct, requireImage: false,
+                accept: "application/json", timeout: TimeSpan.FromSeconds(18));
+            using var document = JsonDocument.Parse(bytes);
+            if (!document.RootElement.TryGetProperty("results", out var results) ||
+                results.ValueKind != JsonValueKind.Array)
+            {
+                LastOpenverseDiagnostic = "Openverse：API 响应缺少 results 数组。";
+                return null;
+            }
+
+            var rejected = 0;
+            foreach (var item in results.EnumerateArray())
+            {
+                string Get(string name) => item.TryGetProperty(name, out var value) &&
+                    value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
+                int Number(string name) => item.TryGetProperty(name, out var value) &&
+                    value.TryGetInt32(out var number) ? number : 0;
+
+                var title = Get("title");
+                var tags = item.TryGetProperty("tags", out var tagArray) && tagArray.ValueKind == JsonValueKind.Array
+                    ? string.Join(" ", tagArray.EnumerateArray().Select(tag =>
+                        tag.TryGetProperty("name", out var name) ? name.GetString() : null).Where(x => !string.IsNullOrWhiteSpace(x)))
+                    : "";
+                var evidence = title + " " + tags;
+                if (!IsUniversityPhotoCandidate(evidence, schoolName, Array.Empty<string>()))
+                {
+                    rejected++;
+                    continue;
+                }
+
+                var width = Number("width");
+                var height = Number("height");
+                if (width < 1200 || height < 675 || (double)width / height < 1.2)
+                {
+                    rejected++;
+                    continue;
+                }
+
+                var licenseCode = Get("license").ToLowerInvariant();
+                var licenseVersion = Get("license_version");
+                var license = licenseCode switch
+                {
+                    "cc-by" => "CC BY " + licenseVersion,
+                    "cc-by-sa" => "CC BY-SA " + licenseVersion,
+                    "cc0" => "CC0",
+                    _ => ""
+                };
+                var artist = Get("creator");
+                var imageUrl = Get("url");
+                var sourcePage = Get("foreign_landing_url");
+                if (string.IsNullOrWhiteSpace(license) ||
+                    string.IsNullOrWhiteSpace(artist) && license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ||
+                    string.IsNullOrWhiteSpace(imageUrl) || string.IsNullOrWhiteSpace(sourcePage))
+                {
+                    rejected++;
+                    continue;
+                }
+
+                LastOpenverseDiagnostic = $"Openverse：返回 {results.GetArrayLength()} 项，筛选拒绝 {rejected} 项，选中“{title}”（{width}×{height}，{license}）。";
+                return new LicensedImage(title, imageUrl, sourcePage, license, Get("license_url"),
+                    artist, Get("attribution"), license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ? "true" : "false");
+            }
+
+            LastOpenverseDiagnostic = $"Openverse：返回 {results.GetArrayLength()} 项，未找到同时满足高校相关性、横向构图、分辨率和许可要求的图片；拒绝 {rejected} 项。";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            LastOpenverseDiagnostic = "Openverse 请求/解析失败：" + DescribeException(ex);
+        }
+        return null;
+    }
+
     private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct)
     {
         var custom = await _customSources.GetImagesAsync(schoolName, ct);
@@ -339,6 +422,9 @@ public sealed class CampusContentService
         if (monoRollImage is not null) return monoRollImage;
 
         if (!_customSources.Settings.Data.EnableInternationalSources) return null;
+
+        var openverseImage = await FindOpenverseImageAsync(schoolName, ct);
+        if (openverseImage is not null) return openverseImage;
         try
         {
         var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
