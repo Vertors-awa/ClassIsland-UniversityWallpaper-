@@ -56,7 +56,7 @@ public sealed class LessonWallpaperService : IHostedService
         _remoteConfiguration.ConfigurationUpdated += OnRemoteConfigurationUpdated;
         _showingPluginWallpaper = _wallpaper.IsLatestApplied;
         Synchronize();
-        if (_settings.Data.AutomaticWallpaperEnabled && ShouldRefreshContent() && _lessons.CurrentState is not (TimeState.Breaking or TimeState.AfterSchool)) _ = RefreshContentAsync();
+        if (_settings.Data.AutomaticWallpaperEnabled && _settings.Data.InitialResourcePullCompleted && ShouldRefreshContent() && _lessons.CurrentState is not (TimeState.Breaking or TimeState.AfterSchool)) _ = RefreshContentAsync();
         _logger.LogInformation("大学校园动态壁纸已启动。");
         return Task.CompletedTask;
     }
@@ -86,7 +86,7 @@ public sealed class LessonWallpaperService : IHostedService
             return "测试壁纸已通过平滑动画切换。";
         }
 
-        var refreshed = await RefreshContentAsync();
+        var refreshed = await RefreshContentAsync(userInitiated: true);
         if (!refreshed)
             return "开启失败：未找到可用校园图片。请配置可访问且具有合规许可的图片来源，或启用可访问的国际来源；详情请查看 ClassIsland 日志。";
 
@@ -130,7 +130,7 @@ public sealed class LessonWallpaperService : IHostedService
         }
     }
 
-    public async Task<bool> RefreshContentAsync()
+    public async Task<bool> RefreshContentAsync(bool userInitiated = false)
     {
         await _refreshLock.WaitAsync();
         try
@@ -139,8 +139,9 @@ public sealed class LessonWallpaperService : IHostedService
             if (!string.IsNullOrWhiteSpace(path))
             {
                 _settings.Data.LastContentRefreshUtc = DateTime.UtcNow;
+                if (userInitiated) _settings.Data.InitialResourcePullCompleted = true;
                 _settings.Save();
-                _logger.LogInformation("已生成新的高校壁纸：{Path}", path);
+                _logger.LogInformation("已生成新的高校壁纸及配套介绍资源：{Path}", path);
                 var canShow = _settings.Data.AutomaticWallpaperEnabled &&
                               !_suppressUntilNextStateChange && !MustRestoreNow() &&
                               (_testMode || _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool);
@@ -162,6 +163,7 @@ public sealed class LessonWallpaperService : IHostedService
     {
         _logger.LogInformation("远程配置已热更新；下一次内容刷新将采用新目录、来源和筛选规则。");
         if (_settings.Data.AutomaticWallpaperEnabled &&
+            _settings.Data.InitialResourcePullCompleted &&
             !_suppressUntilNextStateChange &&
             _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool)
         {
@@ -208,7 +210,7 @@ public sealed class LessonWallpaperService : IHostedService
                 else if (!_suppressUntilNextStateChange)
                 {
                     ApplyLatest();
-                    if (ShouldRefreshContent()) _ = RefreshAndApplyAsync();
+                    if (_settings.Data.InitialResourcePullCompleted && ShouldRefreshContent()) _ = RefreshAndApplyAsync();
                 }
                 break;
             case TimeState.None:
@@ -299,7 +301,7 @@ public sealed class LessonWallpaperService : IHostedService
         if (_showingPluginWallpaper) return true;
         var latest = _wallpaper.GetLatestWallpaperPath();
         if (latest is not null) { _ = ApplyLatestAnimatedAsync(); return true; }
-        _ = RefreshAndApplyAsync();
+        if (_settings.Data.InitialResourcePullCompleted) _ = RefreshAndApplyAsync();
         return false;
     }
 
