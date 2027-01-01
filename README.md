@@ -17,7 +17,8 @@
 
 ## GitHub 远程配置与热更新
 
-- 默认从本项目仓库 `Vertors-awa/ClassIsland-UniversityWallpaper-` 的 `main/Data/remote-config.json` 拉取配置；配置文件随插件仓库维护，不需要用户另填仓库地址。
+- 默认从本项目仓库 `Vertors-awa/ClassIsland-UniversityWallpaper-` 的 `Data/remote-config.json` 拉取配置；优先使用 GitHub Contents API 的 raw 响应，再回退 jsDelivr 和 raw.githubusercontent.com，不需要用户另填仓库地址。
+- 远程配置同时携带模型版本、SHA-256、字节数和上游修订标识。插件解析并验证配置版本后，立即并行启动仓库模型下载，同时完成配置缓存；模型更新失败不会使有效配置回滚，也不会删除旧模型。
 - 设置页提供“启用 GitHub 远程配置”开关和“立即检查并热更新”按钮。默认启用；启动时检查一次，之后每 6 小时检查一次。用户关闭后不再应用远程配置，插件继续使用本地设置、内置目录、本地自定义来源和已有壁纸缓存。
 - 远程配置仅允许增加高校目录条目、管理远程图片来源及其优先级、增加图片标题拒绝关键词。远程来源按远程优先级尝试，再尝试用户本地自定义来源。
 - 远程配置不能覆盖本地功能开关、用户个人设置、账号凭据，也不能提供可执行代码、任意脚本或插件程序集。
@@ -25,7 +26,7 @@
 - 远程筛选规则只允许增加拒绝条件，不允许远程放宽现有大学照片筛选与图片授权规则。所有图片仍须通过既有许可、作者信息和来源验证。
 - 只有校验通过的配置才会原子写入本地缓存；保留上一份有效配置备份。网络失败、配置损坏、schema 不兼容或版本倒退时继续使用最后一份有效配置/本地配置。
 - 配置热更新后，若当前处于课间或放学状态，会触发一次内容刷新；准备上课和上课状态的壁纸恢复优先级不变。
-- GitHub raw 内容在中国大陆的可访问性受网络线路影响；连接失败不会阻断本地功能。关闭远程配置不会删除本地缓存文件。
+- 大陆网络优先使用 `api.github.com` 的仓库 Contents API；若 API 下载失败，依次回退 jsDelivr 和 raw.githubusercontent.com。GitHub API 的大陆测试样本很少，不能承诺所有运营商和时段均可达；raw.githubusercontent.com 在 GreatFire 最近 90 天测量中 8/9 次受干扰，因此只作为末级回退。连接失败不会阻断本地功能。关闭远程配置不会删除本地缓存文件或已下载模型。
 
 示例文件：`Data/remote-config.json`。提高远程配置版本时，必须递增 `revision`；相同修订号内容变化会被拒绝。
 
@@ -52,10 +53,12 @@
 本版本不把 Wikidata、Wikimedia Commons 或其图片 CDN 作为首次启动的硬依赖。内置高校目录负责首次启动；自定义来源可配置为当前校园网/家庭宽带能够访问的国内网站或接口。国际来源可能因运营商、DNS、网络策略或服务状态而不可达，失败时应跳过并继续其他来源。
 
 模型下载的大陆网络判断（2027-01-01核对）：
-- [GreatFire 对 huggingface.co 的测量](https://en.greatfire.org/https/huggingface.co)显示，截至 2026-12-31 最近 90 天内 17/17 次有效测试失败，主站在大陆网络不可作为可靠下载入口。
-- [GreatFire 对 hf-mirror.com 的测量](https://en.greatfire.org/https/hf-mirror.com)显示，截至 2026-12-18 最近 90 天内 2/2 次有效测试正常；样本很少，只能说明域名连接测量结果，不能证明模型文件/CDN 下载链路始终可用。
-- [Hugging Face 官方下载文档](https://huggingface.co/docs/hub/zh/models-downloading)说明模型文件可能从 Hub 重定向到独立存储和 CDN 主机；只允许 Hub 主域名并不足以保证文件下载。
-- 因此模型按镜像、GitHub Release、官方 Hub 的顺序尝试，并对每份文件执行相同 SHA-256 校验。GitHub Release 也不保证在所有大陆网络中可达；所有源失败时动画自动退回普通淡化。
+- [GreatFire 对 huggingface.co 的测量](https://en.greatfire.org/https/huggingface.co)：最近 90 天 17/17 次有效测试失败，不作为插件运行时下载入口。
+- [GreatFire 对 raw.githubusercontent.com 的测量](https://en.greatfire.org/https/raw.githubusercontent.com)：最近 90 天 8/9 次有效测试受干扰，因此只作为末级回退。
+- [GreatFire 对 api.github.com 的测量](https://en.greatfire.org/https/api.github.com)：最近 90 天 3/3 次有效测试正常，但样本量很小。
+- [GreatFire 对 cdn.jsdelivr.net 的测量](https://en.greatfire.org/https/cdn.jsdelivr.net)：最近 90 天 1/5 次有效测试受干扰，作为 API 失败时的第二入口。
+- [Hugging Face 官方下载文档](https://huggingface.co/docs/hub/zh/models-downloading)说明模型文件可能重定向到独立存储/CDN；只允许 Hub 主域名不足以保证文件下载。
+- 插件运行时不再访问 Hugging Face 下载模型，而是从本仓库获取已校验模型。
 
 “国内优先”不等于保证任意国内网站都可访问。高校官网公开展示图片不代表图片获得转载或再分发授权；插件不会因为网站位于中国大陆或属于高校官网就放宽许可过滤。
 
@@ -101,6 +104,6 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 ## 壁纸切换动画
 
 - 壁纸切换采用 1200 ms 自适应缓动过渡：切换到校园壁纸时先过渡背景，再淡入主体；恢复原壁纸时先过渡背景，再淡出校园主体。介绍文字和图片署名嵌入同一张校园壁纸，并在主体蒙版中强制保留文字面板区域，使文字随对应壁纸整体显现/消失，不会提前切换、模糊或与图片错配。
-- 主体分割使用本地 U²-NetP ONNX 模型（约 4.36 MiB，Apache-2.0；模型来源为 [U²-Net](https://github.com/xuebinqin/U-2-Net)，ONNX 文件由 [rembg](https://github.com/danielgatis/rembg) 发布），首次切换时在后台按顺序尝试 `hf-mirror.com`、rembg 官方 GitHub Release、Hugging Face Hub 三个 HTTPS 来源；每个来源均需通过固定 SHA-256 校验才会安装。大陆网络可能无法访问 Hugging Face 主站，镜像也可能在文件下载阶段重定向到不可达 CDN，因此不能保证任何单一来源可用；GitHub Release 是额外回退，不构成可达性保证。若所有来源失败或模型尚未就绪，当前切换使用普通淡化，不等待下载；模型文件限制 20 MiB。图片不上传，推理在本机 CPU 完成。
-- 模型下载、校验或推理失败时自动退回普通平滑淡化；不会因此阻止壁纸切换或原壁纸恢复。模型下载失败会逐个记录来源主机和错误，后续切换可再次尝试。
+- 主体分割使用本地 U²-NetP ONNX 模型（当前约 4.36 MiB，Apache-2.0；模型来源为 [U²-Net](https://github.com/xuebinqin/U-2-Net)，ONNX 文件为 [rembg 官方 u2netp 发布资产](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)的镜像）。模型由仓库中的 `Data/Models/u2netp.onnx` 提供，不放入 CIPX。GitHub Actions 每周检查上游模型，并支持手动触发；首次合入同步工作流时会自动执行一次。工作流依次尝试 HF-Mirror、rembg 官方 GitHub Release、Hugging Face Hub，限制 20 MiB，并使用 ONNX Runtime 检查输入/输出张量契约后才提交模型和对应远程清单。插件拉取远程配置后同时启动模型更新；下载入口依次为 GitHub Contents API、jsDelivr、raw.githubusercontent.com。插件逐字节核对清单中的大小和 SHA-256，再验证 ONNX 输入/输出张量，最后原子替换本地模型；失败保留旧模型。图片不上传，推理在本机 CPU 完成。
+- 模型下载、校验或推理失败时自动退回普通平滑淡化；不会因此阻止壁纸切换或原壁纸恢复。模型更新随远程配置检查进行，默认每 6 小时检查配置和模型清单；模型哈希未变化时不重复下载。
 - 动画通过短暂设置桌面壁纸帧实现，不创建置顶覆盖窗口，不接管桌面图标、任务栏或鼠标输入。动画帧仅保存在插件临时目录，完成后清理。
