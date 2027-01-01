@@ -43,7 +43,7 @@ public sealed class CustomImageSourceService
         }
     }
 
-    public async Task<IReadOnlyList<SourceImage>> GetImagesAsync(string schoolName, CancellationToken ct)
+    public async Task<IReadOnlyList<SourceImage>> GetImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
         var result = new List<SourceImage>();
         var remoteSources = _remoteConfiguration.Current.Sources.Where(x => x.Enabled).OrderBy(x => x.Order);
@@ -80,6 +80,8 @@ public sealed class CustomImageSourceService
                     if (reason is null && blockedKeywords.Any(keyword =>
                             image.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
                         reason = "命中远程拒绝关键词";
+                    if (reason is null && excludedUrls?.Contains(image.DownloadUrl) == true)
+                        reason = "本轮已尝试过该图片地址";
 
                     if (reason is null)
                         accepted.Add(image);
