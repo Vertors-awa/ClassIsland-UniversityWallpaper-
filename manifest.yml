@@ -1,8 +1,8 @@
 id: org.vertors.universitywallpaper
 name: 大学校园动态壁纸
 apiVersion: 2.0.1.1
-description: 从开放数据源获取高校校园照片并生成桌面壁纸，按 ClassIsland 实际准备上课配置自动切换。
+description: 内置高校目录优先启动，支持国内自定义开放许可图片源及离线缓存，按 ClassIsland 课程状态切换壁纸。
 entranceAssembly: ClassIsland.UniversityWallpaper.dll
 url: https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-
 author: Vertors-awa
-version: 0.2.0.0
+version: 0.3.0.0
