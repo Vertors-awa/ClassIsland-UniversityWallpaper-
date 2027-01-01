@@ -10,13 +10,14 @@ public sealed class WallpaperController
     private const uint SpifUpdateIniFile = 0x01, SpifSendChange = 0x02;
     private const int MaxPath = 32768;
     private const string DesktopKey = @"Control Panel\Desktop";
-    private readonly string _wallpapersFolder, _backupFile;
+    private readonly string _wallpapersFolder, _backupFile, _backupImageFile;
     private readonly ILogger _logger;
     public bool HasBackup => File.Exists(_backupFile);
     public WallpaperController(string configFolder, ILogger logger)
     {
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
         _backupFile = Path.Combine(configFolder, "original-wallpaper.json");
+        _backupImageFile = Path.Combine(configFolder, "original-wallpaper.backup");
         _logger = logger; Directory.CreateDirectory(_wallpapersFolder);
     }
     public bool ApplyLatest()
@@ -38,14 +39,24 @@ public sealed class WallpaperController
         if (!OperatingSystem.IsWindows() || !File.Exists(_backupFile)) return false;
         try
         {
-            var backup = JsonSerializer.Deserialize<WallpaperBackup>(File.ReadAllText(_backupFile));
-            if (backup is null) return false;
-            if (!string.IsNullOrWhiteSpace(backup.Path) && File.Exists(backup.Path)) SetWallpaper(backup.Path);
+            var backup = JsonSerializer.Deserialize<WallpaperBackup>(File.ReadAllText(_backupFile))
+                         ?? throw new InvalidDataException("原壁纸备份文件无效。");
+            var restorePath = File.Exists(_backupImageFile) ? _backupImageFile : backup.Path;
+            if (!string.IsNullOrWhiteSpace(restorePath) && !File.Exists(restorePath))
+                throw new FileNotFoundException("原壁纸图片及其备份均不存在。", restorePath);
             using (var key = Registry.CurrentUser.CreateSubKey(DesktopKey))
             {
-                if (key is not null) { key.SetValue("WallpaperStyle", backup.WallpaperStyle ?? "10"); key.SetValue("TileWallpaper", backup.TileWallpaper ?? "0"); }
+                if (key is not null)
+                {
+                    key.SetValue("WallpaperStyle", backup.WallpaperStyle ?? "10");
+                    key.SetValue("TileWallpaper", backup.TileWallpaper ?? "0");
+                }
             }
-            File.Delete(_backupFile); _logger.LogInformation("已恢复原桌面壁纸。"); return true;
+            if (!SetWallpaper(restorePath ?? string.Empty))
+                throw new InvalidOperationException("Windows 拒绝恢复原桌面壁纸。");
+            File.Delete(_backupFile);
+            if (File.Exists(_backupImageFile)) File.Delete(_backupImageFile);
+            _logger.LogInformation("已恢复原桌面壁纸。"); return true;
         }
         catch (Exception ex) { _logger.LogError(ex, "恢复原桌面壁纸失败，保留备份供下次重试。"); return false; }
     }
@@ -55,8 +66,16 @@ public sealed class WallpaperController
         var buffer = new StringBuilder(MaxPath);
         if (!SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0))
             throw new InvalidOperationException("无法读取当前桌面壁纸。");
+        var originalPath = buffer.ToString();
+        if (File.Exists(originalPath))
+        {
+            var extension = Path.GetExtension(originalPath);
+            var destination = _backupImageFile + extension;
+            File.Copy(originalPath, destination, true);
+            _backupImageFile = destination;
+        }
         using var key = Registry.CurrentUser.OpenSubKey(DesktopKey);
-        var backup = new WallpaperBackup(buffer.ToString(), key?.GetValue("WallpaperStyle")?.ToString(), key?.GetValue("TileWallpaper")?.ToString());
+        var backup = new WallpaperBackup(originalPath, key?.GetValue("WallpaperStyle")?.ToString(), key?.GetValue("TileWallpaper")?.ToString());
         var temp = _backupFile + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(backup)); File.Move(temp, _backupFile, true);
     }
