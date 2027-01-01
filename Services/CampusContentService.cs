@@ -24,6 +24,7 @@ public sealed class CampusContentService
     private readonly string _historyFile;
     private readonly Random _random = new();
     private readonly CustomImageSourceService _customSources;
+    private readonly RemoteConfigurationService _remoteConfiguration;
     private static readonly SemaphoreSlim MonoRollGate = new(1, 1);
     private static List<LicensedImage>? _monoRollCache;
     private static DateTime _monoRollCacheExpiresUtc;
@@ -33,9 +34,10 @@ public sealed class CampusContentService
     private static readonly Uri MonoRollLicense = new("https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh");
 
 
-    public CampusContentService(string configFolder, CustomImageSourceService customSources)
+    public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration)
     {
         _customSources = customSources;
+        _remoteConfiguration = remoteConfiguration;
         _configFolder = configFolder;
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
         _cacheFolder = Path.Combine(configFolder, "Cache");
@@ -110,6 +112,9 @@ public sealed class CampusContentService
         catch { /* Online directories are optional; keep bundled and cached directories. */ }
         try { if (File.Exists(bundledPath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(bundledPath, ct)) ?? new()); } catch { }
         try { if (File.Exists(cachePath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(cachePath, ct)) ?? new()); } catch { }
+        list.AddRange(_remoteConfiguration.Current.Universities.Select(item => new University(
+            item.Id, item.Name, item.Location, item.Description, item.Source,
+            item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary)));
         // Wikidata is opt-in; default mainland-first startup makes no international directory request.
         if (_customSources.Settings.Data.EnableInternationalSources)
         {
@@ -182,6 +187,7 @@ public sealed class CampusContentService
             string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
             var fileTitle = page.Value.GetProperty("title").GetString() ?? "";
             if (fileTitle.Contains("watermark", StringComparison.OrdinalIgnoreCase) || fileTitle.Contains("logo", StringComparison.OrdinalIgnoreCase)) continue;
+            if (_remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords.Any(keyword => fileTitle.Contains(keyword, StringComparison.OrdinalIgnoreCase))) continue;
             var license = Get("LicenseShortName");
             var artist = Get("Artist");
             var allowedLicense =
@@ -213,14 +219,16 @@ public sealed class CampusContentService
     {
         var images = await GetMonoRollImagesAsync(ct);
         if (images.Count == 0) return null;
-        var candidates = images.Where(image => IsUniversityPhotoCandidate(image.Title, schoolName)).ToList();
+        var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
+        var candidates = images.Where(image => IsUniversityPhotoCandidate(image.Title, schoolName, blockedKeywords)).ToList();
         if (candidates.Count == 0) return null;
         return candidates[_random.Next(candidates.Count)];
     }
 
-    private static bool IsUniversityPhotoCandidate(string title, string schoolName)
+    private static bool IsUniversityPhotoCandidate(string title, string schoolName, IReadOnlyCollection<string> additionalBlockedKeywords)
     {
         if (string.IsNullOrWhiteSpace(title)) return false;
+        if (additionalBlockedKeywords.Any(keyword => title.Contains(keyword, StringComparison.OrdinalIgnoreCase))) return false;
         var value = title.Trim();
 
         // Explicitly reject known primary/secondary-school, tutoring and exam-only contexts.
