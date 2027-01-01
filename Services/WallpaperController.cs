@@ -16,14 +16,14 @@ public sealed class WallpaperController
     private readonly string _wallpapersFolder, _backupFile, _backupImageBase;
     private readonly ILogger _logger;
     public bool HasBackup => File.Exists(_backupFile);
-    public bool HasAvailableWallpaper => Directory.Exists(_wallpapersFolder) && Directory.EnumerateFiles(_wallpapersFolder).Any(IsSupportedImage);
+    public bool HasAvailableWallpaper => Directory.Exists(_wallpapersFolder) && Directory.EnumerateFiles(_wallpapersFolder).Any(IsCompleteWallpaperResource);
     public bool IsLatestApplied
     {
         get
         {
             if (!OperatingSystem.IsWindows()) return false;
             var latest = Directory.Exists(_wallpapersFolder)
-                ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsSupportedImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+                ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsCompleteWallpaperResource).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
                 : null;
             if (latest is null) return false;
             var buffer = new StringBuilder(MaxPath);
@@ -39,7 +39,7 @@ public sealed class WallpaperController
         _logger = logger; Directory.CreateDirectory(_wallpapersFolder);
     }
     public string? GetLatestWallpaperPath() => Directory.Exists(_wallpapersFolder)
-        ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsSupportedImage).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
+        ? Directory.EnumerateFiles(_wallpapersFolder).Where(IsCompleteWallpaperResource).OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
         : null;
 
     public string? GetCurrentWallpaperPath()
@@ -151,6 +151,8 @@ public sealed class WallpaperController
         }
         return true;
     }
+    private static bool IsCompleteWallpaperResource(string path) =>
+        IsSupportedImage(path) && File.Exists(Path.ChangeExtension(path, ".source.json"));
     private static bool IsSupportedImage(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp";
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SystemParametersInfoW")]
