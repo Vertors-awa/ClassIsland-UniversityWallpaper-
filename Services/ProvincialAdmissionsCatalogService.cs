@@ -218,15 +218,22 @@ internal sealed class ProvincialAdmissionsCatalogService
             var intro = introLink.Url is null ? profile :
                 await ReadPageAsync(introLink.Url, cancellationToken) ?? profile;
 
-            var official = ExtractLinks(intro, introLink.Url ?? item.Source)
-                .FirstOrDefault(link => IsPlausibleOfficialHomepage(link.Url)).Url;
-            if (!IsPlausibleOfficialHomepage(official)) return item;
+            var officialLink = ExtractLinks(intro, introLink.Url ?? item.Source)
+                .Where(link => IsPlausibleOfficialHomepage(link.Url))
+                .OrderByDescending(link => new[] { "学校主页", "学校官网", "官方网站", "学校网站", "主页", "官网" }
+                    .Any(keyword => link.Text.Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+                .ThenByDescending(link => link.Url.Contains(".edu.cn", StringComparison.OrdinalIgnoreCase))
+                .FirstOrDefault();
+            var official = UpgradeOfficialHomepageToHttps(officialLink.Url);
+            if (official is null) return item;
 
-            var homepage = await ReadPageAsync(official!, cancellationToken);
+            var homepage = await ReadPageAsync(official, cancellationToken);
             if (homepage is null) return item with { OfficialHomepage = official };
 
-            var keywords = new[] { "校园风光", "校园风貌", "校园景色", "校园文化", "校园掠影",
-                "学校简介", "走进学校", "校园全景", "校园生活", "校区介绍", "图片新闻" };
+            var keywords = new[] { "校园风光", "校园风貌", "校园景色", "校园景观", "校园文化", "校园掠影",
+                "校园美图", "校园图片", "校园影像", "校园摄影", "光影校园", "美丽校园",
+                "学校风光", "学校简介", "走进学校", "走进校园", "校园全景", "校园生活",
+                "校区介绍", "图片新闻", "校园VR", "虚拟校园" };
             var pages = ExtractLinks(homepage, official!)
                 .Where(link => keywords.Any(keyword =>
                     (link.Text + " " + link.Url).Contains(keyword, StringComparison.OrdinalIgnoreCase)))
@@ -252,12 +259,22 @@ internal sealed class ProvincialAdmissionsCatalogService
 
     private static bool IsPlausibleOfficialHomepage(string? address)
     {
-        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https"))
             return false;
         var host = uri.DnsSafeHost.ToLowerInvariant();
         return !host.Contains("chsi.com.cn") && !host.Contains("moe.gov.cn") &&
                !host.Contains("bjeea.cn") && !host.Contains("sceea.cn") &&
                !host.Contains("zhaokao.net") && !host.Contains("eea.");
+    }
+
+    private static string? UpgradeOfficialHomepageToHttps(string? address)
+    {
+        if (!IsPlausibleOfficialHomepage(address) ||
+            !Uri.TryCreate(address, UriKind.Absolute, out var uri))
+            return null;
+        var builder = new UriBuilder(uri) { Scheme = Uri.UriSchemeHttps, Port = -1 };
+        return builder.Uri.ToString();
     }
 
     private static async Task<List<UniversityDirectoryEntry>> DiscoverProvinceAsync(
