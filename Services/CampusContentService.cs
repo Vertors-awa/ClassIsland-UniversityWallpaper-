@@ -102,8 +102,10 @@ public sealed class CampusContentService
                 report.License = image.License;
                 report.Artist = image.Artist;
                 report.Credit = image.Credit;
-                report.AttributionRequired = !string.IsNullOrWhiteSpace(image.AttributionRequired) &&
-                    !image.AttributionRequired.Equals("false", StringComparison.OrdinalIgnoreCase);
+                report.AttributionRequired =
+                    image.AttributionRequired.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                    image.AttributionRequired.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+                    image.AttributionRequired.Equals("required", StringComparison.OrdinalIgnoreCase);
 
                 var imagePath = await CacheImageAsync(image, cancellationToken);
                 var resourceId = Guid.NewGuid().ToString("N");
