@@ -141,7 +141,10 @@ public sealed class CustomImageSourceService
     {
         var current = root;
         foreach (var part in path.Split('.', StringSplitOptions.RemoveEmptyEntries))
-            if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(part, out current)) return null;
+        {
+            if (current.ValueKind != JsonValueKind.Object || !current.TryGetProperty(part, out var next)) return null;
+            current = next;
+        }
         return current;
     }
 
