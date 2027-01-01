@@ -95,7 +95,7 @@ public sealed class LessonWallpaperService : IHostedService
 
     public async Task<bool> RefreshContentAsync()
     {
-        if (Interlocked.Exchange(ref _refreshing, 1) != 0) return false;
+        await _refreshLock.WaitAsync();
         try
         {
             var path = await _content.RefreshAsync(CancellationToken.None);
@@ -111,7 +111,7 @@ public sealed class LessonWallpaperService : IHostedService
         }
         finally
         {
-            Interlocked.Exchange(ref _refreshing, 0);
+            _refreshLock.Release();
         }
     }
 
@@ -146,7 +146,12 @@ public sealed class LessonWallpaperService : IHostedService
                 break;
             case TimeState.Breaking:
             case TimeState.AfterSchool:
-                if (!_suppressUntilNextStateChange && !MustRestoreForPrepare())
+                if (MustRestoreForPrepare())
+                {
+                    _testMode = false;
+                    RestoreOriginal();
+                }
+                else if (!_suppressUntilNextStateChange)
                 {
                     ApplyLatest();
                     if (ShouldRefreshContent()) _ = RefreshAndApplyAsync();
