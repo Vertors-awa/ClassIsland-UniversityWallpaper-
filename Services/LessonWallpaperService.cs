@@ -61,12 +61,38 @@ public sealed class LessonWallpaperService : IHostedService
         return Task.CompletedTask;
     }
 
-    public bool StartTest()
+    public async Task<string> StartTestAsync()
     {
-        if (!_settings.Data.AutomaticWallpaperEnabled || MustRestoreNow()) return false;
+        if (!_settings.Data.AutomaticWallpaperEnabled)
+            return "开启失败：全局自动壁纸管理已关闭。";
+        if (MustRestoreNow())
+            return "开启失败：当前处于准备上课或上课时间，课程状态优先，已阻止切换。";
+
         _suppressUntilNextStateChange = false;
         _testMode = true;
-        return ApplyLatest();
+        if (_wallpaper.ApplyLatest())
+        {
+            _showingPluginWallpaper = true;
+            return "测试壁纸已切换。";
+        }
+
+        var refreshed = await RefreshContentAsync();
+        if (!refreshed)
+            return "开启失败：未找到可用校园图片。请配置可访问且具有合规许可的图片来源，或启用可访问的国际来源；详情请查看 ClassIsland 日志。";
+
+        if (MustRestoreNow() || !_settings.Data.AutomaticWallpaperEnabled)
+        {
+            _testMode = false;
+            return "壁纸已生成，但课程状态或全局管理状态已阻止应用。";
+        }
+
+        if (_wallpaper.ApplyLatest())
+        {
+            _showingPluginWallpaper = true;
+            return "测试壁纸已生成并切换。";
+        }
+
+        return "壁纸文件已生成，但 Windows 应用壁纸失败。请查看 ClassIsland 日志。";
     }
 
     public bool StopTest()
@@ -254,8 +280,9 @@ public sealed class LessonWallpaperService : IHostedService
             _showingPluginWallpaper = true;
             return true;
         }
+        // 自动状态同步不阻塞主线程；无缓存时后台获取，不能将“已排队”当作成功。
         _ = RefreshAndApplyAsync();
-        return true; // 没有缓存时已排队在线获取，测试按钮显示为“已启动”。
+        return false;
     }
 
     private async Task RefreshAndApplyAsync()
