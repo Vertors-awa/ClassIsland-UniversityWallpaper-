@@ -323,8 +323,7 @@ public sealed class CampusContentService
         var merged = list.Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name))
             .GroupBy(x => System.Text.RegularExpressions.Regex.Replace(x.Name, @"[（(].*?[）)]", "").Trim(),
                 StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.OrderByDescending(x => !string.IsNullOrWhiteSpace(x.OfficialHomepage))
-                .ThenByDescending(x => !string.IsNullOrWhiteSpace(x.Projects)).First())
+            .Select(MergeUniversityRecords)
             .ToList();
         // Persist only locally discovered/bundled schools. Remote entries remain separate so
         // disabling remote configuration immediately removes them from the active catalog.
@@ -336,8 +335,26 @@ public sealed class CampusContentService
             .Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name))
             .GroupBy(x => System.Text.RegularExpressions.Regex.Replace(x.Name, @"[（(].*?[）)]", "").Trim(),
                 StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
+            .Select(MergeUniversityRecords)
             .ToList();
+    }
+
+    private static University MergeUniversityRecords(IEnumerable<University> source)
+    {
+        var entries = source.ToList();
+        var best = entries.OrderByDescending(item => !string.IsNullOrWhiteSpace(item.OfficialHomepage))
+            .ThenByDescending(item => item.OfficialPages?.Length ?? 0)
+            .ThenByDescending(item => !string.IsNullOrWhiteSpace(item.Projects))
+            .First();
+        return best with
+        {
+            OfficialHomepage = entries.Select(item => item.OfficialHomepage).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            Projects = entries.Select(item => item.Projects).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            OfficialPages = entries.SelectMany(item => item.OfficialPages ?? Array.Empty<string>())
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            OfficialSummary = entries.Select(item => item.OfficialSummary).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            AdmissionsSourcePage = entries.Select(item => item.AdmissionsSourcePage).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
+        };
     }
 
     private async Task<LicensedImage?> FindOpenverseImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
