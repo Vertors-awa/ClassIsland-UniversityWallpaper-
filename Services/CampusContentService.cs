@@ -103,15 +103,19 @@ public sealed class CampusContentService
             if (!info.TryGetProperty("extmetadata", out var meta)) continue;
             string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
             var license = Get("LicenseShortName");
-            if (!(license.StartsWith("CC BY 2.0", StringComparison.OrdinalIgnoreCase) ||
-                  license.StartsWith("CC BY 3.0", StringComparison.OrdinalIgnoreCase) ||
-                  license.StartsWith("CC BY 4.0", StringComparison.OrdinalIgnoreCase) ||
-                  license.StartsWith("CC BY-SA 2.0", StringComparison.OrdinalIgnoreCase) ||
-                  license.StartsWith("CC BY-SA 3.0", StringComparison.OrdinalIgnoreCase) ||
-                  license.StartsWith("CC BY-SA 4.0", StringComparison.OrdinalIgnoreCase) ||
-                  license.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) ||
-                  license.Contains("Public domain", StringComparison.OrdinalIgnoreCase) ||
-                  license.Contains("公有领域", StringComparison.OrdinalIgnoreCase))) continue;
+            var artist = Get("Artist");
+            var allowedLicense =
+                license.StartsWith("CC BY 2.0", StringComparison.OrdinalIgnoreCase) ||
+                license.StartsWith("CC BY 3.0", StringComparison.OrdinalIgnoreCase) ||
+                license.StartsWith("CC BY 4.0", StringComparison.OrdinalIgnoreCase) ||
+                license.StartsWith("CC BY-SA 2.0", StringComparison.OrdinalIgnoreCase) ||
+                license.StartsWith("CC BY-SA 3.0", StringComparison.OrdinalIgnoreCase) ||
+                license.StartsWith("CC BY-SA 4.0", StringComparison.OrdinalIgnoreCase) ||
+                license.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) ||
+                license.Contains("Public domain", StringComparison.OrdinalIgnoreCase) ||
+                license.Contains("公有领域", StringComparison.OrdinalIgnoreCase);
+            if (!allowedLicense || (license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(artist)))
+                continue;
             var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() :
                 info.GetProperty("url").GetString();
             if (string.IsNullOrWhiteSpace(imageUrl)) continue;
