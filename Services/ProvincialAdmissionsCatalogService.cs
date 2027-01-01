@@ -1,8 +1,12 @@
+using System.IO;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+
+namespace ClassIsland.UniversityWallpaper.Services;
+
 
 namespace ClassIsland.UniversityWallpaper.Services;
 
