@@ -93,7 +93,7 @@ public sealed class CampusContentService
             var history = LoadHistory();
             var candidates = schools.Where(x => !history.Contains(x.Id)).ToList();
             if (candidates.Count == 0) { history.Clear(); candidates = schools; }
-            candidates = candidates.OrderBy(_ => _random.Next()).ToList();
+            candidates = candidates.OrderBy(x => (x.Projects ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(p => p.Equals("985", StringComparison.OrdinalIgnoreCase)) ? 0 : (x.Projects ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(p => p.Equals("211", StringComparison.OrdinalIgnoreCase)) ? 1 : 2).ThenBy(_ => _random.Next()).ToList();
 
             foreach (var school in candidates)
             {
@@ -104,7 +104,7 @@ public sealed class CampusContentService
                 string? imagePath = null;
                 while (true)
                 {
-                    image = await FindLicensedImageAsync(school.Name, cancellationToken, rejectedImageUrls);
+                    image = await FindLicensedImageAsync(school, cancellationToken, rejectedImageUrls);
                     if (image is null) break;
                     report.ImagesFound++;
                     report.UniversityName = school.Name;
@@ -148,7 +148,7 @@ public sealed class CampusContentService
                         SchoolId = school.Id,
                         Layout = GetLayout(school.Id),
                         school.Name, school.Location, school.Description, school.Source, school.Projects,
-                        school.OfficialHomepage, school.OfficialPages, school.OfficialSummary,
+                        school.OfficialHomepage, school.OfficialPages, school.OfficialSummary, school.AdmissionsSourcePage,
                         image.Title, image.SourcePage, image.License, image.LicenseUrl,
                         image.Artist, image.Credit, image.AttributionRequired,
                         RetrievedAtUtc = DateTime.UtcNow
@@ -183,6 +183,7 @@ public sealed class CampusContentService
             }
 
             report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
+            if (!string.Equals(LastOfficialSourceDiagnostic, "高校官网/省级招考平台图片来源尚未检查。", StringComparison.Ordinal)) report.SourceDiagnostics.Add(LastOfficialSourceDiagnostic);
             if (!string.IsNullOrWhiteSpace(LastMonoRollDiagnostic))
                 report.SourceDiagnostics.Add(LastMonoRollDiagnostic);
             if (_customSources.Settings.Data.EnableInternationalSources &&
@@ -283,7 +284,7 @@ public sealed class CampusContentService
                 .DiscoverAsync(pluginDirectory, ct, _customSources.Settings.Data.EnableProvincialAdmissionsSources);
             list.AddRange(discovered.Select(item => new University(
                 item.Id, item.Name, item.Location, item.Description, item.Source,
-                item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary)));
+                item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary, item.AdmissionsSourcePage)));
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { /* Online directories are optional; keep bundled and cached directories. */ }
@@ -421,8 +422,168 @@ public sealed class CampusContentService
         return null;
     }
 
-    private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
+    private async Task<LicensedImage?> FindOfficialSiteImageAsync(University school, CancellationToken ct, ISet<string>? excludedUrls)
     {
+        if (!_customSources.Settings.Data.EnablePersonalUseOfficialImages)
+            return null;
+
+        var pages = new List<(string Url, bool AdmissionsPage)>();
+        if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
+            pages.Add((school.OfficialHomepage, false));
+        if (school.OfficialPages is not null)
+            pages.AddRange(school.OfficialPages.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => (x, false)));
+        if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
+            pages.Add((school.AdmissionsSourcePage, true));
+
+        var blocked = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
+        foreach (var (address, admissionsPage) in pages.DistinctBy(x => x.Url, StringComparer.OrdinalIgnoreCase).Take(14))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!Uri.TryCreate(address, UriKind.Absolute, out var pageUri) ||
+                pageUri.Scheme != Uri.UriSchemeHttps)
+                continue;
+
+            // School pages must remain on the verified university domain (including its subdomains).
+            // Admissions directory pages are accepted only when discovered directly from the
+            // bundled list of provincial examination-authority homepages.
+            if (!admissionsPage)
+            {
+                if (!Uri.TryCreate(school.OfficialHomepage, UriKind.Absolute, out var officialUri))
+                    continue;
+                var host = pageUri.Host.TrimStart("www.".ToCharArray());
+                var officialHost = officialUri.Host.TrimStart("www.".ToCharArray());
+                if (!host.Equals(officialHost, StringComparison.OrdinalIgnoreCase) &&
+                    !host.EndsWith("." + officialHost, StringComparison.OrdinalIgnoreCase) &&
+                    !officialHost.EndsWith("." + host, StringComparison.OrdinalIgnoreCase))
+                    continue;
+            }
+            else if (!school.Id.StartsWith("prov-", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(8));
+                var bytes = await SafeHttp.GetBytesAsync(pageUri.ToString(), 2_000_000, timeout.Token, requireImage: false);
+                var html = DecodeOfficialPage(bytes);
+                if (Regex.IsMatch(html, "禁止下载|不得下载|禁止转载|未经许可不得转载|未经授权不得使用",
+                    RegexOptions.IgnoreCase))
+                {
+                    reportOfficialSourceDiagnostic(school.Name, pageUri, "页面声明禁止下载/转载/使用，已跳过。");
+                    continue;
+                }
+
+                var pageTitleMatch = Regex.Match(html, "<title[^>]*>(.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                var pageTitle = pageTitleMatch.Success
+                    ? System.Net.WebUtility.HtmlDecode(Regex.Replace(pageTitleMatch.Groups[1].Value, "<.*?>", " ")).Trim()
+                    : "";
+                var tags = Regex.Matches(html, "<img\\b[^>]*>", RegexOptions.IgnoreCase);
+                var imageCandidates = new List<(string Title, string Url, string Evidence)>();
+                foreach (Match tagMatch in tags)
+                {
+                    var tag = tagMatch.Value;
+                    string? Attr(string name)
+                    {
+                        var match = Regex.Match(tag, "\\b" + Regex.Escape(name) + "=['\\\"]([^'\\\"]+)['\\\"]", RegexOptions.IgnoreCase);
+                        return match.Success ? System.Net.WebUtility.HtmlDecode(match.Groups[1].Value) : null;
+                    }
+                    var rawImage = Attr("src") ?? Attr("data-src") ?? Attr("data-original") ?? Attr("data-lazy-src");
+                    if (string.IsNullOrWhiteSpace(rawImage) || rawImage.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (!Uri.TryCreate(pageUri, rawImage, out var imageUri) ||
+                        imageUri.Scheme is not ("https" or "http") ||
+                        imageUri.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ||
+                        imageUri.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var alt = Attr("alt") ?? Attr("title") ?? "";
+                    var before = Math.Max(0, tagMatch.Index - 700);
+                    var after = Math.Min(html.Length, tagMatch.Index + tagMatch.Length + 700);
+                    var localContext = html.Substring(before, after - before);
+                    if (admissionsPage && !localContext.Contains(school.Name, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var evidence = System.Net.WebUtility.HtmlDecode(pageTitle + " " + alt + " " +
+                        pageUri.AbsolutePath + " " + imageUri.AbsolutePath + " " +
+                        Regex.Replace(localContext, "<.*?>", " "));
+                    if (!IsUniversityPhotoCandidate(school.Name + " " + evidence, school.Name, blocked))
+                        continue;
+                    if (imageUri.AbsolutePath.Contains("logo", StringComparison.OrdinalIgnoreCase) ||
+                        imageUri.AbsolutePath.Contains("avatar", StringComparison.OrdinalIgnoreCase) ||
+                        imageUri.AbsolutePath.Contains("qrcode", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    imageCandidates.Add((string.IsNullOrWhiteSpace(alt) ? pageTitle : alt, imageUri.ToString(), evidence));
+                }
+
+                // OpenGraph images are considered only when the page itself is clearly a campus-photo page.
+                var campusPage = Regex.IsMatch(pageTitle + " " + pageUri.AbsolutePath,
+                    "校园|校园风光|校园风貌|校园景色|校园掠影|校园全景|校园图片|校园美景|校区介绍",
+                    RegexOptions.IgnoreCase);
+                if (campusPage)
+                {
+                    var og = Regex.Match(html,
+                        "<meta\\b(?=[^>]*(?:property|name)=['\\\"](?:og:image|twitter:image)['\\\"])[^>]*content=['\\\"]([^'\\\"]+)['\\\"]",
+                        RegexOptions.IgnoreCase);
+                    if (og.Success && Uri.TryCreate(pageUri, System.Net.WebUtility.HtmlDecode(og.Groups[1].Value), out var ogUri) &&
+                        ogUri.Scheme is "https" or "http" && !ogUri.AbsolutePath.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+                        imageCandidates.Insert(0, (pageTitle, ogUri.ToString(), pageTitle));
+                }
+
+                foreach (var candidate in imageCandidates)
+                {
+                    if (excludedUrls?.Contains(candidate.Url) == true)
+                        continue;
+                    var institution = admissionsPage ? "省级招考/招生信息平台" : "高校官方网站";
+                    var license = "个人本机非商业使用（仅本机缓存，不再分发；须遵守来源网站声明）";
+                    var artist = "原网页未标注（来源机构：" + institution + "）";
+                    var credit = "个人本机使用；来源页面：" + pageUri;
+                    reportOfficialSourceDiagnostic(school.Name, pageUri,
+                        $"发现候选“{candidate.Title}”，等待图片分辨率/文件有效性校验。");
+                    return new LicensedImage(
+                        string.IsNullOrWhiteSpace(candidate.Title) ? school.Name + " 校园图片" : candidate.Title,
+                        candidate.Url, pageUri.ToString(), license, "", artist, credit, "true");
+                }
+                reportOfficialSourceDiagnostic(school.Name, pageUri, $"页面已检查，未发现符合校园相关性筛选的图片（页面标题：{pageTitle}）。");
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                reportOfficialSourceDiagnostic(school.Name, pageUri, "读取失败：" + DescribeException(ex));
+            }
+        }
+        return null;
+    }
+
+    private static string DecodeOfficialPage(byte[] bytes)
+    {
+        var prefix = System.Text.Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 4096));
+        var charset = Regex.Match(prefix, @"charset\\s*=\\s*['\\\"]?(?<name>[-\\w]+)", RegexOptions.IgnoreCase)
+            .Groups["name"].Value;
+        if (charset.Contains("gb", StringComparison.OrdinalIgnoreCase) || charset.Contains("936", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+                return System.Text.Encoding.GetEncoding("GBK").GetString(bytes);
+            }
+            catch { }
+        }
+        return new System.Text.UTF8Encoding(false, false).GetString(bytes);
+    }
+
+    private void reportOfficialSourceDiagnostic(string schoolName, Uri page, string message)
+    {
+        LastOfficialSourceDiagnostic = $"高校“{schoolName}” / 官方图片来源“{page.Host}”：{message}";
+    }
+
+    private static string LastOfficialSourceDiagnostic = "高校官网/省级招考平台图片来源尚未检查。";
+
+    private async Task<LicensedImage?> FindLicensedImageAsync(University school, CancellationToken ct, ISet<string>? excludedUrls = null)
+    {
+        var schoolName = school.Name;
+        var officialImage = await FindOfficialSiteImageAsync(school, ct, excludedUrls);
+        if (officialImage is not null) return officialImage;
+
         var custom = await _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
         var customCandidate = custom.FirstOrDefault();
         if (customCandidate is not null)
@@ -785,6 +946,6 @@ public sealed class CampusContentService
     }
     private sealed record University(string Id, string Name, string Location, string Description, string Source,
         string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null,
-        string? OfficialSummary = null);
+        string? OfficialSummary = null, string? AdmissionsSourcePage = null);
     private sealed record LicensedImage(string Title, string DownloadUrl, string SourcePage, string License, string LicenseUrl, string Artist, string Credit, string AttributionRequired);
 }
