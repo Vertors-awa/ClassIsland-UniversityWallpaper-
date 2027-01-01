@@ -176,8 +176,14 @@ public sealed class WallpaperTransitionService
 
     private float[] CreateSubjectMask(BitmapSource source, string wallpaperPath)
     {
-        if (!IsVerifiedLocalModel())
-            throw new InvalidOperationException("仓库模型尚未下载或本地 SHA-256 校验未通过，本次使用普通淡化。");
+        if (!File.Exists(_modelPath))
+            throw new FileNotFoundException("U²-NetP 模型文件不存在；模型更新可能尚未成功。", _modelPath);
+        var modelInfo = new FileInfo(_modelPath);
+        if (modelInfo.Length <= 0 || modelInfo.Length > ModelMaxBytes)
+            throw new InvalidDataException($"U²-NetP 模型文件大小异常：{modelInfo.Length} bytes。");
+        var actualModelHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_modelPath)));
+        if (!actualModelHash.Equals(_activeModelSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"U²-NetP 模型 SHA-256 校验失败；期望 {_activeModelSha256}，实际 {actualModelHash}。");
         using var sessionOptions = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
@@ -220,6 +226,11 @@ public sealed class WallpaperTransitionService
             mask[i] = value * value * (3 - 2 * value);
         }
         ApplyDescriptionOverlayMask(mask, wallpaperPath);
+        var foregroundPixels = mask.Count(value => value >= 0.5f);
+        var foregroundRatio = (double)foregroundPixels / mask.Length;
+        if (foregroundRatio < 0.01 || foregroundRatio > 0.98)
+            throw new InvalidDataException($"U²-NetP 主体蒙版占比异常：{foregroundRatio:P1}，拒绝生成无效分层动画。");
+        _logger.LogInformation("U²-NetP 主体蒙版有效：前景占比 {ForegroundRatio:P1}，图像 {Width}×{Height}。", foregroundRatio, source.PixelWidth, source.PixelHeight);
         return mask;
     }
 
