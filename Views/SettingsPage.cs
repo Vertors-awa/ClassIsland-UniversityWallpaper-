@@ -1,0 +1,42 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using ClassIsland.Core.Abstractions.Controls;
+using ClassIsland.Core.Attributes;
+using ClassIsland.UniversityWallpaper.Services;
+
+namespace ClassIsland.UniversityWallpaper.Views;
+
+[SettingsPageInfo("universitywallpaper.settings", "大学校园动态壁纸", "\uE7F4", "\uE7F4")]
+public sealed class SettingsPage : SettingsPageBase
+{
+    private readonly LessonWallpaperService _service;
+    private readonly TextBlock _status;
+
+    public SettingsPage(LessonWallpaperService service)
+    {
+        _service = service;
+        var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900 };
+        root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
+        root.Children.Add(new TextBlock
+        {
+            Text = "课间自动展示高校校园照片；准备上课时按 ClassIsland 当前生效的提醒配置恢复原壁纸。在线内容来自 Wikidata 与 Wikimedia Commons，仅采用可识别的开放许可图片。",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.72
+        });
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var on = new Button { Content = "测试：开启壁纸", MinWidth = 150 };
+        var off = new Button { Content = "测试：关闭壁纸", MinWidth = 150 };
+        on.Click += (_, _) => { var ok = _service.StartTest(); _status.Text = ok ? "测试壁纸已开启；进入准备上课或上课状态时会自动关闭。" : "开启失败：请确认已成功生成校园壁纸。"; };
+        off.Click += (_, _) => { var ok = _service.StopTest(); _status.Text = ok ? "已关闭测试壁纸并恢复原壁纸。" : "未能恢复原壁纸；请检查日志与备份文件。"; };
+        actions.Children.Add(on); actions.Children.Add(off); root.Children.Add(actions);
+
+        _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
+        root.Children.Add(_status);
+        var refresh = new Button { Content = "立即获取并生成校园壁纸", HorizontalAlignment = HorizontalAlignment.Left };
+        refresh.Click += async (_, _) => { _status.Text = await _service.RefreshContentAsync() ? "已生成新校园壁纸。" : "获取失败或离线；将继续使用本地缓存。"; };
+        root.Children.Add(refresh);
+        Content = new ScrollViewer { Content = root };
+    }
+}
