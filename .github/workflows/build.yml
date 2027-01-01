@@ -17,35 +17,44 @@ jobs:
           dotnet-version: 8.0.x
       - name: Restore
         run: dotnet restore .\ClassIsland.UniversityWallpaper.csproj
-      - name: Publish and package
-        run: dotnet publish .\ClassIsland.UniversityWallpaper.csproj -c Release --no-restore -p:CreateCipx=true
+      - name: Publish plugin assembly
+        run: dotnet publish .\ClassIsland.UniversityWallpaper.csproj -c Release --no-restore -p:CreateCipx=false
       - name: Verify ClassIsland API assembly reference
         shell: pwsh
         run: |
-          $pluginDll = Get-ChildItem -Path .\bin -Filter ClassIsland.UniversityWallpaper.dll -Recurse | Where-Object { $_.FullName -notmatch '\\ref\\' } | Select-Object -First 1
+          $pluginDll = Get-ChildItem -Path .\bin\Release -Filter ClassIsland.UniversityWallpaper.dll -Recurse | Where-Object { $_.FullName -notmatch '\\ref\\' } | Select-Object -First 1
           if (-not $pluginDll) { throw "Plugin assembly not found." }
           $assembly = [System.Reflection.Assembly]::LoadFrom($pluginDll.FullName)
           $coreRefs = @($assembly.GetReferencedAssemblies() | Where-Object { $_.Name -eq "ClassIsland.Core" })
           if ($coreRefs.Count -ne 1) { throw "Expected exactly one ClassIsland.Core AssemblyRef." }
           if ($coreRefs[0].Version -ne [Version]"2.0.1.1") { throw "ClassIsland.Core AssemblyRef is $($coreRefs[0].Version), expected 2.0.1.1." }
           Write-Host "Verified ClassIsland.Core AssemblyRef: $($coreRefs[0].FullName)"
+      - name: Create lean cipx package
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD "cipx-stage"
+          $out = Join-Path $PWD "cipx"
+          New-Item -ItemType Directory -Force -Path $stage, $out | Out-Null
+          $dll = Get-ChildItem -Path .\bin\Release -Filter ClassIsland.UniversityWallpaper.dll -Recurse | Where-Object { $_.FullName -notmatch '\\ref\\' } | Select-Object -First 1
+          if (-not $dll) { throw "Plugin assembly not found for packaging." }
+          Copy-Item $dll.FullName (Join-Path $stage "ClassIsland.UniversityWallpaper.dll") -Force
+          Copy-Item .\manifest.yml (Join-Path $stage "manifest.yml") -Force
+          Copy-Item .\README.md (Join-Path $stage "README.md") -Force
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $out "ClassIsland.UniversityWallpaper.cipx") -Force
       - name: Verify cipx package
         shell: pwsh
         run: |
-          $packages = @(Get-ChildItem -Path .\cipx -Filter *.cipx -Recurse)
-          if ($packages.Count -eq 0) { throw "No .cipx package was produced." }
+          $package = Get-Item .\cipx\ClassIsland.UniversityWallpaper.cipx
           Add-Type -AssemblyName System.IO.Compression.FileSystem
-          foreach ($package in $packages) {
-            $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
-            try {
-              $names = @($zip.Entries | ForEach-Object FullName)
-              if ($names -notcontains "manifest.yml") { throw "manifest.yml missing" }
-              if ($names -notcontains "ClassIsland.UniversityWallpaper.dll") { throw "Plugin DLL missing" }
-              if ($names -contains "ClassIsland.Core.dll") { throw "ClassIsland.Core.dll must not be bundled" }
-              if (@($names | Where-Object { $_ -like "runtimes/*" }).Count -gt 0) { throw "Unneeded cross-platform native runtimes were bundled." }
-              Write-Host "Verified package: $($package.FullName) ($((Get-Item $package.FullName).Length) bytes)"
-            } finally { $zip.Dispose() }
-          }
+          $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
+          try {
+            $names = @($zip.Entries | ForEach-Object FullName)
+            foreach ($required in @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "README.md")) {
+              if ($names -notcontains $required) { throw "$required missing from cipx." }
+            }
+            if ($names.Count -ne 3) { throw "Unexpected dependency or runtime files in lean package: $($names -join ', ')" }
+            Write-Host "Verified lean cipx: $($package.Length) bytes"
+          } finally { $zip.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
           name: ClassIsland-UniversityWallpaper-cipx
