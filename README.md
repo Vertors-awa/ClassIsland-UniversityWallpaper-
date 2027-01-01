@@ -51,6 +51,12 @@
 ## 中国大陆网络说明
 本版本不把 Wikidata、Wikimedia Commons 或其图片 CDN 作为首次启动的硬依赖。内置高校目录负责首次启动；自定义来源可配置为当前校园网/家庭宽带能够访问的国内网站或接口。国际来源可能因运营商、DNS、网络策略或服务状态而不可达，失败时应跳过并继续其他来源。
 
+模型下载的大陆网络判断（2027-01-01核对）：
+- [GreatFire 对 huggingface.co 的测量](https://en.greatfire.org/https/huggingface.co)显示，截至 2026-12-31 最近 90 天内 17/17 次有效测试失败，主站在大陆网络不可作为可靠下载入口。
+- [GreatFire 对 hf-mirror.com 的测量](https://en.greatfire.org/https/hf-mirror.com)显示，截至 2026-12-18 最近 90 天内 2/2 次有效测试正常；样本很少，只能说明域名连接测量结果，不能证明模型文件/CDN 下载链路始终可用。
+- [Hugging Face 官方下载文档](https://huggingface.co/docs/hub/zh/models-downloading)说明模型文件可能从 Hub 重定向到独立存储和 CDN 主机；只允许 Hub 主域名并不足以保证文件下载。
+- 因此模型按镜像、GitHub Release、官方 Hub 的顺序尝试，并对每份文件执行相同 SHA-256 校验。GitHub Release 也不保证在所有大陆网络中可达；所有源失败时动画自动退回普通淡化。
+
 “国内优先”不等于保证任意国内网站都可访问。高校官网公开展示图片不代表图片获得转载或再分发授权；插件不会因为网站位于中国大陆或属于高校官网就放宽许可过滤。
 
 ## 自定义来源
