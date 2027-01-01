@@ -56,7 +56,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
           try {
             $names = @($zip.Entries | ForEach-Object FullName)
-            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json")
+            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json")
             foreach ($entry in $required) {
               if ($names -notcontains $entry) { throw "$entry missing from cipx." }
             }
