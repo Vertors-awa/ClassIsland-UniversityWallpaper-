@@ -82,6 +82,7 @@ public sealed class CampusContentService
         LastRefreshReport = report;
         _customSources.ResetDiagnostics();
         lock (LastSourceDiagnosticsLock) LastCustomImageDiagnostics.Clear();
+        Interlocked.Exchange(ref LastPrefetchedImageCount, 0);
         LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
         LastOpenverseDiagnostic = "Openverse 尚未检查。";
         LastCommonsDiagnostic = "Wikimedia Commons 尚未检查。";
@@ -168,6 +169,9 @@ public sealed class CampusContentService
                     history.Add(school.Id);
                     try { SaveHistory(history); }
                     catch { /* History is advisory; it must not invalidate a committed resource. */ }
+                    report.SourceDiagnostics.Add($"本轮并发下载并通过图像解码校验的候选图片：{Volatile.Read(ref LastPrefetchedImageCount)} 张；下载并发上限 4。");
+                    report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
+                    lock (LastSourceDiagnosticsLock) report.SourceDiagnostics.AddRange(LastCustomImageDiagnostics.TakeLast(12));
                     report.Succeeded = true;
                     report.MetadataSaved = File.Exists(metadataPath);
                     report.WallpaperPath = output;
@@ -637,6 +641,7 @@ public sealed class CampusContentService
     private static string LastOfficialSourceDiagnostic = "高校官网/省级招考平台图片来源尚未检查。";
     private static readonly object LastSourceDiagnosticsLock = new();
     private static readonly List<string> LastCustomImageDiagnostics = new();
+    private static int LastPrefetchedImageCount;
 
     private async Task<LicensedImage?> FindLicensedImageAsync(University school, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
@@ -669,6 +674,7 @@ public sealed class CampusContentService
                     {
                         await CacheImageAsync(candidates[index], token);
                         usable[index] = candidates[index];
+                        Interlocked.Increment(ref LastPrefetchedImageCount);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception ex)
@@ -1001,6 +1007,8 @@ public sealed class CampusContentService
             sections.Add("高校类别\n" + school.Projects.Replace(",", " · "));
         if (!string.IsNullOrWhiteSpace(school.Location))
             sections.Add("所在地\n" + school.Location.Trim());
+        if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
+            sections.Add("官方资料\n" + school.OfficialHomepage);
         var text = string.Join("\n\n", sections);
         return text.Length > 420 ? text[..420].TrimEnd() + "…" : text;
     }
