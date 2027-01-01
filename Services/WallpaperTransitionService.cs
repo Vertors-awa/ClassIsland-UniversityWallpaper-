@@ -27,7 +27,14 @@ public sealed class WallpaperTransitionService
     private const int FrameCount = 24;
     private const long ModelMaxBytes = 20 * 1024 * 1024;
     private const string ModelSha256 = "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8";
-    private const string ModelUrl = "https://huggingface.co/edgetools/u2netp/resolve/main/u2netp.onnx";
+    // Mainland-first order: community mirror, official rembg GitHub release, then the HF Hub.
+    // Every candidate is independently downloaded and must match the exact pinned SHA-256.
+    private static readonly string[] ModelUrls =
+    {
+        "https://hf-mirror.com/edgetools/u2netp/resolve/main/u2netp.onnx",
+        "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx",
+        "https://huggingface.co/edgetools/u2netp/resolve/main/u2netp.onnx"
+    };
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(45) };
     private readonly string _modelPath;
     private readonly string _frameFolder;
@@ -62,14 +69,20 @@ public sealed class WallpaperTransitionService
             StartModelWarmup();
             var current = wallpaper.GetCurrentWallpaperPath();
             if (string.IsNullOrWhiteSpace(current) || !File.Exists(current))
-                return wallpaper.ApplyTransitionFrame(targetPath);
+                return ApplyTargetOrRestore(wallpaper, targetPath);
 
             return await RunStaAsync(() => AnimateCore(wallpaper, current, targetPath, reverse)).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "壁纸动画失败，将直接应用目标壁纸（仅在原壁纸备份已成功建立后）。");
-            return preparedForApply && wallpaper.ApplyTransitionFrame(targetPath);
+            if (preparedForApply && wallpaper.ApplyTransitionFrame(targetPath)) return true;
+            if (preparedForApply)
+            {
+                var restored = wallpaper.Restore();
+                _logger.LogWarning("动画失败且目标壁纸无法应用；已尝试恢复原壁纸，恢复结果：{Restored}", restored);
+            }
+            return false;
         }
         finally { _gate.Release(); }
     }
@@ -137,17 +150,25 @@ public sealed class WallpaperTransitionService
             var frameInterval = DurationMs / FrameCount;
             for (var i = 0; i < frames.Count; i++)
             {
-                if (!wallpaper.ApplyTransitionFrame(frames[i])) return wallpaper.ApplyTransitionFrame(targetPath);
+                if (!wallpaper.ApplyTransitionFrame(frames[i])) return ApplyTargetOrRestore(wallpaper, targetPath);
                 var remaining = (i + 1) * frameInterval - (int)stopwatch.ElapsedMilliseconds;
                 if (remaining > 0) Thread.Sleep(remaining);
             }
-            return wallpaper.ApplyTransitionFrame(targetPath);
+            return ApplyTargetOrRestore(wallpaper, targetPath);
         }
         finally
         {
             foreach (var frame in frames)
                 try { if (File.Exists(frame)) File.Delete(frame); } catch { }
         }
+    }
+
+    private bool ApplyTargetOrRestore(WallpaperController wallpaper, string targetPath)
+    {
+        if (wallpaper.ApplyTransitionFrame(targetPath)) return true;
+        var restored = wallpaper.Restore();
+        _logger.LogWarning("目标壁纸应用失败；已尝试恢复原壁纸，恢复结果：{Restored}", restored);
+        return false;
     }
 
     private float[] CreateSubjectMask(BitmapSource source, string wallpaperPath)
@@ -266,32 +287,47 @@ public sealed class WallpaperTransitionService
             File.Delete(_modelPath);
         }
 
-        using var response = Http.GetAsync(ModelUrl, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-        response.EnsureSuccessStatusCode();
-        if (response.Content.Headers.ContentLength is long length && (length <= 0 || length > ModelMaxBytes))
-            throw new InvalidDataException("主体分割模型大小超出限制。");
-        var temp = _modelPath + ".download";
-        using (var input = response.Content.ReadAsStream())
-        using (var output = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+        var failures = new List<string>();
+        foreach (var url in ModelUrls)
         {
-            var buffer = new byte[81920];
-            long total = 0;
-            int read;
-            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            var temp = _modelPath + ".download";
+            try
             {
-                total += read;
-                if (total > ModelMaxBytes) throw new InvalidDataException("主体分割模型超过20 MiB限制。");
-                output.Write(buffer, 0, read);
+                if (File.Exists(temp)) File.Delete(temp);
+                using var response = Http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength is long length && (length <= 0 || length > ModelMaxBytes))
+                    throw new InvalidDataException("主体分割模型大小超出限制。");
+                using (var input = response.Content.ReadAsStream())
+                using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    var buffer = new byte[81920];
+                    long total = 0;
+                    int read;
+                    while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                    {
+                        total += read;
+                        if (total > ModelMaxBytes) throw new InvalidDataException("主体分割模型超过20 MiB限制。");
+                        output.Write(buffer, 0, read);
+                    }
+                    output.Flush(true);
+                }
+
+                var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(temp)));
+                if (!hash.Equals(ModelSha256, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("模型 SHA-256 不匹配；该下载源未提供预期的官方模型文件。");
+                File.Move(temp, _modelPath, true);
+                _logger.LogInformation("U²-NetP 模型已从可用来源下载并通过 SHA-256 校验：{Host}", new Uri(url).Host);
+                return;
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{new Uri(url).Host}: {ex.GetType().Name}: {ex.Message}");
+                _logger.LogWarning(ex, "U²-NetP 模型来源不可用或校验失败，继续尝试下一来源：{Host}", new Uri(url).Host);
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
             }
         }
-        var bytes = File.ReadAllBytes(temp);
-        var hash = Convert.ToHexString(SHA256.HashData(bytes));
-        if (!hash.Equals(ModelSha256, StringComparison.OrdinalIgnoreCase))
-        {
-            File.Delete(temp);
-            throw new InvalidDataException("主体分割模型 SHA-256 校验失败。");
-        }
-        File.Move(temp, _modelPath, true);
+        throw new AggregateException("所有 U²-NetP 模型下载来源均失败：" + string.Join(" | ", failures));
     }
 
     private static BitmapSource CreateForeground(BitmapSource source, float[] mask)
