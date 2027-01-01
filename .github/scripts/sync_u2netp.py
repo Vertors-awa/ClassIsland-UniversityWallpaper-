@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Fetch, validate and publish the upstream U2-NetP ONNX model into this repository."""
+"""Fetch, validate and stage the upstream U2-NetP ONNX model and manifest."""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import tempfile
 import urllib.request
@@ -14,14 +15,16 @@ MODEL_PATH = ROOT / "Data" / "Models" / "u2netp.onnx"
 CONFIG_PATH = ROOT / "Data" / "remote-config.json"
 MAX_BYTES = 20 * 1024 * 1024
 SOURCES = [
-    "https://hf-mirror.com/edgetools/u2netp/resolve/main/u2netp.onnx",
-    "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx",
-    "https://huggingface.co/edgetools/u2netp/resolve/main/u2netp.onnx",
+    ("https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx", "rembg-release"),
+    ("https://hf-mirror.com/edgetools/u2netp/resolve/main/u2netp.onnx", "hf-mirror"),
+    ("https://huggingface.co/edgetools/u2netp/resolve/main/u2netp.onnx", "huggingface"),
 ]
 
 
 def fetch_bytes(url: str) -> bytes:
-    request = urllib.request.Request(url, headers={"User-Agent": "ClassIsland-UniversityWallpaper-ModelSync/1.0"})
+    request = urllib.request.Request(
+        url, headers={"User-Agent": "ClassIsland-UniversityWallpaper-ModelSync/1.1"}
+    )
     with urllib.request.urlopen(request, timeout=180) as response:
         data = bytearray()
         while True:
@@ -31,6 +34,8 @@ def fetch_bytes(url: str) -> bytes:
             data.extend(chunk)
             if len(data) > MAX_BYTES:
                 raise ValueError(f"model exceeds {MAX_BYTES} byte safety limit")
+        if not data:
+            raise ValueError("empty model response")
         return bytes(data)
 
 
@@ -39,8 +44,8 @@ def get_source_revision() -> str:
         info = json.loads(fetch_bytes("https://huggingface.co/api/models/edgetools/u2netp"))
         return str(info.get("sha") or "main")[:128]
     except Exception as exc:
-        print(f"HF model revision metadata unavailable; recording branch name: {exc}")
-        return "main"
+        print(f"HF model revision metadata unavailable; recording upstream tag: {exc}")
+        return "rembg:v0.0.0"
 
 
 def validate_onnx(path: pathlib.Path) -> None:
@@ -55,41 +60,56 @@ def validate_onnx(path: pathlib.Path) -> None:
         raise ValueError(f"unexpected U2-NetP output tensor: {outputs[0].shape if outputs else 'missing'}")
 
 
-def main() -> None:
-    MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    downloaded = None
-    failures = []
-    with tempfile.NamedTemporaryFile(prefix="u2netp-", suffix=".onnx", delete=False) as handle:
-        temp_path = pathlib.Path(handle.name)
+def write_temp(target: pathlib.Path, payload: bytes) -> pathlib.Path:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=target.name + ".", suffix=".tmp", dir=target.parent)
     try:
-        for source in SOURCES:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+    except Exception:
+        pathlib.Path(name).unlink(missing_ok=True)
+        raise
+    return pathlib.Path(name)
+
+
+def main() -> None:
+    config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    downloaded = None
+    selected_source = None
+    failures = []
+    temp_model = None
+    temp_config = None
+
+    try:
+        for source, source_name in SOURCES:
             try:
-                print(f"Downloading model from {source}")
+                print(f"Downloading model from {source_name}: {source}")
                 payload = fetch_bytes(source)
-                if not payload:
-                    raise ValueError("empty model response")
-                temp_path.write_bytes(payload)
-                validate_onnx(temp_path)
+                temp_model = write_temp(MODEL_PATH, payload)
+                validate_onnx(temp_model)
                 downloaded = payload
-                print(f"Validated model from {source}: {len(payload)} bytes")
+                selected_source = source_name
+                print(f"Validated model from {source_name}: {len(payload)} bytes")
                 break
             except Exception as exc:
-                failures.append(f"{source}: {type(exc).__name__}: {exc}")
+                failures.append(f"{source_name}: {type(exc).__name__}: {exc}")
                 print(f"Source failed: {failures[-1]}")
-        if downloaded is None:
+                if temp_model is not None:
+                    temp_model.unlink(missing_ok=True)
+                    temp_model = None
+
+        if downloaded is None or temp_model is None:
             raise RuntimeError("all model sources failed:\n" + "\n".join(failures))
 
         digest = hashlib.sha256(downloaded).hexdigest()
-        old_digest = None
-        if MODEL_PATH.exists():
-            old_digest = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
-        config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        old_digest = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest() if MODEL_PATH.exists() else None
         old_model = config.get("model") or {}
         source_revision = get_source_revision()
         if old_model.get("sha256") == digest and old_model.get("sourceRevision"):
-            # Do not rewrite the manifest just because upstream metadata changed while
-            # the actual model weights stayed byte-for-byte identical.
             source_revision = old_model["sourceRevision"]
+
         new_model = {
             "version": f"u2netp-{digest[:12]}",
             "sha256": digest,
@@ -97,20 +117,33 @@ def main() -> None:
             "sourceRevision": source_revision,
         }
         changed = digest != old_digest or new_model != old_model
-
-        MODEL_PATH.write_bytes(downloaded)
         if changed:
             config["revision"] = int(config.get("revision", 0)) + 1
             now = datetime.now(timezone.utc).strftime("%Y%m%d")
             config["configVersion"] = f"model-{now}-{digest[:8]}"
         config["model"] = new_model
-        CONFIG_PATH.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        print(json.dumps({"changed": changed, "sha256": digest, "sizeBytes": len(downloaded), "revision": config["revision"]}, ensure_ascii=False))
+
+        # Stage both files in their destination directories. Git publishes the pair in
+        # one commit; os.replace prevents readers/tools from seeing partially written files.
+        config_bytes = (json.dumps(config, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+        temp_config = write_temp(CONFIG_PATH, config_bytes)
+        os.replace(temp_model, MODEL_PATH)
+        temp_model = None
+        os.replace(temp_config, CONFIG_PATH)
+        temp_config = None
+
+        print(json.dumps({
+            "changed": changed,
+            "source": selected_source,
+            "sha256": digest,
+            "sizeBytes": len(downloaded),
+            "revision": config["revision"],
+        }, ensure_ascii=False))
     finally:
-        try:
-            temp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if temp_model is not None:
+            temp_model.unlink(missing_ok=True)
+        if temp_config is not None:
+            temp_config.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
