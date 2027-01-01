@@ -81,6 +81,7 @@ public sealed class CampusContentService
         var report = new CampusResourceRefreshReport();
         LastRefreshReport = report;
         _customSources.ResetDiagnostics();
+        lock (LastSourceDiagnosticsLock) LastCustomImageDiagnostics.Clear();
         LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
         LastOpenverseDiagnostic = "Openverse 尚未检查。";
         LastCommonsDiagnostic = "Wikimedia Commons 尚未检查。";
@@ -188,6 +189,7 @@ public sealed class CampusContentService
             }
 
             report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
+            lock (LastSourceDiagnosticsLock) report.SourceDiagnostics.AddRange(LastCustomImageDiagnostics.TakeLast(12));
             if (!string.Equals(LastOfficialSourceDiagnostic, "高校官网/省级招考平台图片来源尚未检查。", StringComparison.Ordinal)) report.SourceDiagnostics.Add(LastOfficialSourceDiagnostic);
             if (!string.IsNullOrWhiteSpace(LastMonoRollDiagnostic))
                 report.SourceDiagnostics.Add(LastMonoRollDiagnostic);
@@ -633,6 +635,8 @@ public sealed class CampusContentService
     }
 
     private static string LastOfficialSourceDiagnostic = "高校官网/省级招考平台图片来源尚未检查。";
+    private static readonly object LastSourceDiagnosticsLock = new();
+    private static readonly List<string> LastCustomImageDiagnostics = new();
 
     private async Task<LicensedImage?> FindLicensedImageAsync(University school, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
@@ -641,11 +645,38 @@ public sealed class CampusContentService
         if (officialImage is not null) return officialImage;
 
         var custom = await _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
-        var customCandidate = custom.FirstOrDefault();
-        if (customCandidate is not null)
-            return new LicensedImage(customCandidate.Title, customCandidate.DownloadUrl, customCandidate.SourcePage,
-                customCandidate.License, customCandidate.LicenseUrl, customCandidate.Artist,
-                customCandidate.Credit, customCandidate.AttributionRequired);
+        if (custom.Count > 0)
+        {
+            // Download and validate all candidates from all enabled custom sources concurrently.
+            // Keep source order when selecting the first usable image; successful extras remain cached
+            // for later refreshes, so one manual pull can populate a useful local image pool.
+            var usable = new System.Collections.Concurrent.ConcurrentDictionary<int, LicensedImage>();
+            await Parallel.ForEachAsync(Enumerable.Range(0, custom.Count),
+                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
+                async (index, token) =>
+                {
+                    var candidate = custom[index];
+                    var image = new LicensedImage(candidate.Title, candidate.DownloadUrl, candidate.SourcePage,
+                        candidate.License, candidate.LicenseUrl, candidate.Artist, candidate.Credit,
+                        candidate.AttributionRequired);
+                    try
+                    {
+                        await CacheImageAsync(image, token);
+                        usable[index] = image;
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                    catch (Exception ex)
+                    {
+                        lock (LastSourceDiagnosticsLock)
+                            LastCustomImageDiagnostics.Add("图片候选下载/解码失败（" + candidate.Title + "）：" + DescribeException(ex));
+                    }
+                });
+
+            foreach (var item in usable.OrderBy(x => x.Key))
+                return item.Value;
+            LastOfficialSourceDiagnostic = "高校“" + schoolName + "”：自定义来源返回 " + custom.Count +
+                " 个候选，但并发下载/解码均失败；继续检查后续图库。";
+        }
 
         // MonoRoll is a mainland-oriented supplementary gallery. Only positively identified
         // university-related titles pass; ambiguous and explicitly non-university items are discarded
