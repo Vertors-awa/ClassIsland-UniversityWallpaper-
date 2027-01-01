@@ -43,6 +43,8 @@ jobs:
           Copy-Item $deps (Join-Path $stage "ClassIsland.UniversityWallpaper.deps.json") -Force
           Copy-Item .\manifest.yml (Join-Path $stage "manifest.yml") -Force
           Copy-Item .\README.md (Join-Path $stage "README.md") -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "Data") | Out-Null
+          Copy-Item .\Data\universities.json (Join-Path $stage "Data\universities.json") -Force
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $out "ClassIsland.UniversityWallpaper.cipx") -Force
       - name: Verify cipx package
         shell: pwsh
