@@ -171,12 +171,41 @@ public sealed class LessonWallpaperService : IHostedService
         }
     }
 
+    private int _backgroundRefreshRunning;
+
     private void OnTimerTick(object? sender, EventArgs e)
     {
         if (MustRestoreForPrepare())
         {
             _testMode = false;
             RestoreOriginal();
+        }
+
+        // The lesson timer is already active. Use it to enforce the configured silent
+        // refresh interval without creating another long-lived timer or queuing requests.
+        if (_settings.Data.AutomaticWallpaperEnabled &&
+            _settings.Data.InitialResourcePullCompleted &&
+            ShouldRefreshContent())
+        {
+            _ = RefreshDueContentAsync();
+        }
+    }
+
+    private async Task RefreshDueContentAsync()
+    {
+        if (Interlocked.Exchange(ref _backgroundRefreshRunning, 1) != 0) return;
+        try
+        {
+            if (ShouldRefreshContent())
+                await RefreshContentAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "后台静默更新校园壁纸资源失败；继续保留当前可用版本。");
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _backgroundRefreshRunning, 0);
         }
     }
 
