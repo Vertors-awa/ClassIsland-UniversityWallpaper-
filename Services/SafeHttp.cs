@@ -10,21 +10,24 @@ internal static class SafeHttp
     private static readonly HttpClient Client = CreateClient();
     private static HttpClient CreateClient()
     {
-        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+        var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("ClassIsland-UniversityWallpaper/0.3");
         return client;
     }
 
-    public static async Task<byte[]> GetBytesAsync(string address, int maxBytes, CancellationToken ct, bool requireImage, string? accept = null)
+    public static async Task<byte[]> GetBytesAsync(string address, int maxBytes, CancellationToken ct, bool requireImage, string? accept = null, TimeSpan? timeout = null)
     {
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(timeout ?? TimeSpan.FromSeconds(20));
+        var requestToken = timeoutCts.Token;
         var uri = new Uri(address, UriKind.Absolute);
         for (var hop = 0; hop <= 4; hop++)
         {
-            await ValidatePublicHostAsync(uri, ct);
+            await ValidatePublicHostAsync(uri, requestToken);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
             if (!string.IsNullOrWhiteSpace(accept))
                 request.Headers.Accept.ParseAdd(accept);
-            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            using var response = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestToken);
             if ((int)response.StatusCode is >= 300 and < 400)
             {
                 if (response.Headers.Location is null) throw new HttpRequestException("重定向缺少目标地址。");
@@ -35,7 +38,7 @@ internal static class SafeHttp
             if (response.Content.Headers.ContentLength is long length && length > maxBytes) throw new InvalidDataException("响应超过大小限制。");
             if (requireImage && response.Content.Headers.ContentType?.MediaType is string media && !media.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("服务器返回的内容不是图片。");
-            await using var input = await response.Content.ReadAsStreamAsync(ct);
+            await using var input = await response.Content.ReadAsStreamAsync(requestToken);
             using var output = new MemoryStream();
             var buffer = new byte[81920];
             int read;
