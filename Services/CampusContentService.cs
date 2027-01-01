@@ -114,6 +114,8 @@ public sealed class CampusContentService
             var candidate = custom[0];
             return new LicensedImage(candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License, candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired);
         }
+        try
+        {
         var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
         var url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" + search +
                   "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=2400&format=json";
@@ -153,6 +155,9 @@ public sealed class CampusContentService
                 imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
                 license, Get("LicenseUrl"), artist, Get("Credit"), Get("AttributionRequired"));
         }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { /* Wikimedia is optional; continue with other schools and cached wallpapers. */ }
         return null;
     }
 
