@@ -223,6 +223,31 @@ public sealed class RemoteConfigurationService : BackgroundService
                 _logger.LogWarning(ex, "忽略无效的远程配置缓存文件 {Path}。", path);
             }
         }
+
+        // The packaged manifest is the final offline fallback for a fresh install
+        // that has neither a downloaded cache nor a backup yet.
+        var pluginDirectory = Path.GetDirectoryName(typeof(RemoteConfigurationService).Assembly.Location) ?? AppContext.BaseDirectory;
+        var bundledPath = Path.Combine(pluginDirectory, "Data", "remote-config.json");
+        try
+        {
+            if (File.Exists(bundledPath))
+            {
+                var bytes = File.ReadAllBytes(bundledPath);
+                var config = JsonSerializer.Deserialize<RemoteConfiguration>(bytes, JsonOptions);
+                if (config is not null)
+                {
+                    Validate(config);
+                    _current = config;
+                    _activeHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+                    _status = $"已载入随插件发布的离线配置：{config.ConfigVersion}（修订号 {config.Revision}）；联网恢复后将检查更新。";
+                    _logger.LogInformation("已载入随插件发布的离线远程配置 {Version}（revision {Revision}）。", config.ConfigVersion, config.Revision);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "随插件发布的离线配置无效；继续使用内置默认配置。");
+        }
     }
 
     private static void Validate(RemoteConfiguration config)
