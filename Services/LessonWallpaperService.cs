@@ -104,8 +104,14 @@ public sealed class LessonWallpaperService : IHostedService
                 _settings.Data.LastContentRefreshUtc = DateTime.UtcNow;
                 _settings.Save();
                 _logger.LogInformation("已生成新的高校壁纸：{Path}", path);
+                var canShow = _settings.Data.AutomaticWallpaperEnabled &&
+                              !_suppressUntilNextStateChange && !MustRestoreNow() &&
+                              (_testMode || _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool);
+                if (canShow && _wallpaper.ApplyLatest()) _showingPluginWallpaper = true;
                 return true;
             }
+            _settings.Data.LastContentRefreshUtc = DateTime.UtcNow;
+            _settings.Save();
             _logger.LogWarning("在线获取高校资料或合规图片失败；将使用已有缓存。");
             return false;
         }
