@@ -68,7 +68,7 @@ public sealed class CampusContentService
 
     private async Task<List<University>> GetUniversitiesAsync(CancellationToken ct)
     {
-        var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description) = 'zh') } SERVICE wikibase:label { bd:serviceParam wikibase:language 'zh,en'. } } LIMIT 500";
+        var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description) = 'zh') } SERVICE wikibase:label { bd:serviceParam wikibase:language 'zh,en'. } } LIMIT 3000";
         var url = "https://query.wikidata.org/sparql?format=json&query=" + Uri.EscapeDataString(query);
         using var response = await Http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
@@ -104,7 +104,7 @@ public sealed class CampusContentService
             if (info.TryGetProperty("height", out var imageHeight) && imageHeight.GetInt32() < 675) continue;
             if (!info.TryGetProperty("extmetadata", out var meta)) continue;
             string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
-            var license = Get("LicenseShortName");
+            var fileTitle = page.Value.GetProperty("title").GetString() ?? "";\n            if (fileTitle.Contains("watermark", StringComparison.OrdinalIgnoreCase) || fileTitle.Contains("logo", StringComparison.OrdinalIgnoreCase)) continue;\n            var license = Get("LicenseShortName");
             var artist = Get("Artist");
             var allowedLicense =
                 license.StartsWith("CC BY 2.0", StringComparison.OrdinalIgnoreCase) ||
@@ -121,7 +121,7 @@ public sealed class CampusContentService
             var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() :
                 info.GetProperty("url").GetString();
             if (string.IsNullOrWhiteSpace(imageUrl)) continue;
-            return new LicensedImage(page.Value.GetProperty("title").GetString() ?? "Wikimedia Commons image",
+            return new LicensedImage(fileTitle.Length > 0 ? fileTitle : "Wikimedia Commons image",
                 imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
                 license, Get("LicenseUrl"), artist, Get("Credit"), Get("AttributionRequired"));
         }
