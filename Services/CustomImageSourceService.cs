@@ -114,8 +114,14 @@ public sealed class CustomImageSourceService
         {
             var items = GetPath(root, "items") ?? GetPath(root, "results") ?? root;
             if (items.ValueKind == JsonValueKind.Array)
-                foreach (var item in items.EnumerateArray()) if (TryJsonImage(item, page, source, out var image)) yield return image;
-            else if (TryJsonImage(items, page, source, out var image)) yield return image;
+            {
+                foreach (var item in items.EnumerateArray())
+                    if (TryJsonImage(item, page, source, out var image)) yield return image;
+            }
+            else if (TryJsonImage(items, page, source, out var image))
+            {
+                yield return image;
+            }
         }
     }
 
@@ -158,7 +164,8 @@ public sealed class CustomImageSourceService
         var open = license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ||
             license.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) ||
             license.Contains("public domain", StringComparison.OrdinalIgnoreCase) || license.Contains("公有领域", StringComparison.OrdinalIgnoreCase);
-        return open && (!license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) || !string.IsNullOrWhiteSpace(image.Artist))
-            && Uri.TryCreate(image.DownloadUrl, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https";
+        if (!open || license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(image.Artist)) return false;
+        try { _ = ValidateUri(image.DownloadUrl); _ = ValidateUri(image.SourcePage); return true; }
+        catch { return false; }
     }
 }
