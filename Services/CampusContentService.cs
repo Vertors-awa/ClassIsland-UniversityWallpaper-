@@ -82,6 +82,8 @@ public sealed class CampusContentService
         var report = new CampusResourceRefreshReport();
         LastRefreshReport = report;
         _customSources.ResetDiagnostics();
+        LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
+        LastOpenverseDiagnostic = "Openverse 尚未检查。";
         try
         {
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
@@ -180,7 +182,8 @@ public sealed class CampusContentService
             report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
             if (!string.IsNullOrWhiteSpace(LastMonoRollDiagnostic))
                 report.SourceDiagnostics.Add(LastMonoRollDiagnostic);
-            if (!string.IsNullOrWhiteSpace(LastOpenverseDiagnostic))
+            if (_customSources.Settings.Data.EnableInternationalSources &&
+                !string.Equals(LastOpenverseDiagnostic, "Openverse 尚未检查。", StringComparison.Ordinal))
                 report.SourceDiagnostics.Add(LastOpenverseDiagnostic);
             report.FailureReason = $"已检查全部 {report.UniversitiesTried}/{report.UniversityCount} 所高校；发现 {report.ImagesFound} 个通过许可/标题初筛的图片候选，图片下载失败 {report.ImageDownloadFailures} 次，图片处理失败 {report.ImageProcessingFailures} 次。" +
                 (report.SourceDiagnostics.Count == 0 ? "没有来源诊断记录。" : "详细来源诊断：" + string.Join(" | ", report.SourceDiagnostics.TakeLast(8)));
