@@ -48,6 +48,8 @@ public sealed class LessonWallpaperService : IHostedService
     }
 
     public bool AutomaticEnabled => _settings.Data.AutomaticWallpaperEnabled;
+    public CampusResourceRefreshReport LastRefreshReport => _content.LastRefreshReport;
+    public bool? LastRefreshWasApplied { get; private set; }
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
@@ -136,6 +138,7 @@ public sealed class LessonWallpaperService : IHostedService
         try
         {
             if (onlyIfDue && !ShouldRefreshContent()) return false;
+            LastRefreshWasApplied = false;
             var path = await _content.RefreshAsync(CancellationToken.None);
             if (!string.IsNullOrWhiteSpace(path))
             {
@@ -146,12 +149,13 @@ public sealed class LessonWallpaperService : IHostedService
                 var canShow = _settings.Data.AutomaticWallpaperEnabled &&
                               !_suppressUntilNextStateChange && !MustRestoreNow() &&
                               (_testMode || _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool);
-                if (canShow) _ = ApplyLatestAnimatedAsync();
+                if (canShow)
+                    LastRefreshWasApplied = await ApplyLatestAnimatedAsync().ConfigureAwait(false);
                 return true;
             }
-            _settings.Data.LastContentRefreshUtc = DateTime.UtcNow;
-            _settings.Save();
-            _logger.LogWarning("在线获取高校资料或合规图片失败；将使用已有缓存。");
+            // Do not advance the successful-refresh timestamp on failure: otherwise a
+            // transient outage would suppress retries for the whole configured interval.
+            _logger.LogWarning("在线获取高校资料或合规图片失败；将使用已有缓存。原因：{Reason}", LastRefreshReport.FailureReason);
             return false;
         }
         finally
@@ -335,11 +339,13 @@ public sealed class LessonWallpaperService : IHostedService
         return false;
     }
 
-    private async Task ApplyLatestAnimatedAsync()
+    private async Task<bool> ApplyLatestAnimatedAsync()
     {
         var latest = _wallpaper.GetLatestWallpaperPath();
-        if (latest is null) return;
-        if (await _transitions.ApplyCampusAsync(_wallpaper, latest)) _showingPluginWallpaper = true;
+        if (latest is null) return false;
+        var applied = await _transitions.ApplyCampusAsync(_wallpaper, latest);
+        if (applied) _showingPluginWallpaper = true;
+        return applied;
     }
 
     private async Task RefreshAndApplyAsync()
