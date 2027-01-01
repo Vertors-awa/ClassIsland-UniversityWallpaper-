@@ -40,13 +40,15 @@ public sealed class LessonWallpaperService : IHostedService
         _wallpaper = new WallpaperController(options.ConfigFolder, logger);
     }
 
+    public bool AutomaticEnabled => _settings.Data.AutomaticWallpaperEnabled;
+
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _lessons.PostMainTimerTicked += OnTimerTick;
         _lessons.CurrentTimeStateChanged += OnStateChanged;
         _showingPluginWallpaper = _wallpaper.HasBackup;
         Synchronize();
-        _initialRefresh = RefreshContentAsync();
+        if (ShouldRefreshContent()) _ = RefreshAndApplyAsync();
         _logger.LogInformation("大学校园动态壁纸已启动。");
         return Task.CompletedTask;
     }
@@ -59,7 +61,7 @@ public sealed class LessonWallpaperService : IHostedService
         return Task.CompletedTask;
     }
 
-    public bool AutomaticEnabled => _settings.Data.AutomaticWallpaperEnabled;\n\n    public bool StartTest()
+    public bool StartTest()
     {
         if (!_settings.Data.AutomaticWallpaperEnabled || MustRestoreNow()) return false;
         _suppressUntilNextStateChange = false;
@@ -93,19 +95,33 @@ public sealed class LessonWallpaperService : IHostedService
 
     public async Task<bool> RefreshContentAsync()
     {
-        var path = await _content.RefreshAsync(CancellationToken.None);
-        if (!string.IsNullOrWhiteSpace(path))
+        if (Interlocked.Exchange(ref _refreshing, 1) != 0) return false;
+        try
         {
-            _logger.LogInformation("已生成新的高校壁纸：{Path}", path);
-            return true;
+            var path = await _content.RefreshAsync(CancellationToken.None);
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                _settings.Data.LastContentRefreshUtc = DateTime.UtcNow;
+                _settings.Save();
+                _logger.LogInformation("已生成新的高校壁纸：{Path}", path);
+                return true;
+            }
+            _logger.LogWarning("在线获取高校资料或合规图片失败；将使用已有缓存。");
+            return false;
         }
-        _logger.LogWarning("在线获取高校资料或合规图片失败；将使用已有缓存。");
-        return false;
+        finally
+        {
+            Interlocked.Exchange(ref _refreshing, 0);
+        }
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
-        if (MustRestoreForPrepare()) RestoreOriginal();
+        if (MustRestoreForPrepare())
+        {
+            _testMode = false;
+            RestoreOriginal();
+        }
     }
 
     private void OnStateChanged(object? sender, EventArgs e)
@@ -116,7 +132,12 @@ public sealed class LessonWallpaperService : IHostedService
 
     private void Synchronize()
     {
-        if (!_settings.Data.AutomaticWallpaperEnabled) { RestoreOriginal(); return; }
+        if (!_settings.Data.AutomaticWallpaperEnabled)
+        {
+            RestoreOriginal();
+            return;
+        }
+
         switch (_lessons.CurrentState)
         {
             case TimeState.OnClass:
@@ -125,7 +146,11 @@ public sealed class LessonWallpaperService : IHostedService
                 break;
             case TimeState.Breaking:
             case TimeState.AfterSchool:
-                if (!_suppressUntilNextStateChange && !MustRestoreForPrepare()) ApplyLatest();
+                if (!_suppressUntilNextStateChange && !MustRestoreForPrepare())
+                {
+                    ApplyLatest();
+                    if (ShouldRefreshContent()) _ = RefreshAndApplyAsync();
+                }
                 break;
             case TimeState.None:
                 if (MustRestoreForPrepare()) RestoreOriginal();
@@ -135,9 +160,11 @@ public sealed class LessonWallpaperService : IHostedService
 
     private bool ShouldRefreshContent() =>
         _settings.Data.LastContentRefreshUtc is null ||
-        DateTime.UtcNow - _settings.Data.LastContentRefreshUtc.Value >= TimeSpan.FromHours(Math.Clamp(_settings.Data.RefreshIntervalHours, 1, 168));
+        DateTime.UtcNow - _settings.Data.LastContentRefreshUtc.Value >=
+        TimeSpan.FromHours(Math.Clamp(_settings.Data.RefreshIntervalHours, 1, 168));
 
-    private bool MustRestoreNow() => _lessons.CurrentState == TimeState.OnClass || MustRestoreForPrepare();
+    private bool MustRestoreNow() =>
+        _lessons.CurrentState == TimeState.OnClass || MustRestoreForPrepare();
 
     private bool MustRestoreForPrepare()
     {
@@ -186,8 +213,7 @@ public sealed class LessonWallpaperService : IHostedService
         var method = typeof(IAttachedSettingsHostService).GetMethods(BindingFlags.Public | BindingFlags.Static)
             .FirstOrDefault(m => m.Name == "GetAttachedSettingsByPriority" && m.IsGenericMethodDefinition);
         if (method is null) return null;
-        var closed = method.MakeGenericMethod(attachedType);
-        return closed.Invoke(null, new object?[]
+        return method.MakeGenericMethod(attachedType).Invoke(null, new object?[]
         {
             ClassNotificationProviderId,
             _lessons.NextClassSubject,
@@ -218,16 +244,16 @@ public sealed class LessonWallpaperService : IHostedService
             return true;
         }
         _ = RefreshAndApplyAsync();
-        return false;
+        return true; // 没有缓存时已排队在线获取，测试按钮显示为“已启动”。
     }
 
     private async Task RefreshAndApplyAsync()
     {
-        if (await RefreshContentAsync() && _settings.Data.AutomaticWallpaperEnabled &&
-            !_suppressUntilNextStateChange && !MustRestoreNow())
-        {
-            if (_wallpaper.ApplyLatest()) _showingPluginWallpaper = true;
-        }
+        if (!await RefreshContentAsync()) return;
+        var canShow = _settings.Data.AutomaticWallpaperEnabled &&
+                      !_suppressUntilNextStateChange && !MustRestoreNow() &&
+                      (_testMode || _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool);
+        if (canShow && _wallpaper.ApplyLatest()) _showingPluginWallpaper = true;
     }
 
     private bool RestoreOriginal()
