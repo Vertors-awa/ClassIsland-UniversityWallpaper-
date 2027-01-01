@@ -453,8 +453,14 @@ public sealed class CampusContentService
         if (school.OfficialPages is not null)
             pages.AddRange(school.OfficialPages.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => (x, false)));
         if (_customSources.Settings.Data.EnableProvincialAdmissionsSources &&
-            !string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
-            pages.Add((school.AdmissionsSourcePage, true));
+            school.Id.StartsWith("prov-", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Uri.TryCreate(school.Source, UriKind.Absolute, out var admissionsProfile) &&
+                admissionsProfile.Scheme == Uri.UriSchemeHttps)
+                pages.Add((school.Source, true));
+            if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
+                pages.Add((school.AdmissionsSourcePage, true));
+        }
         if (!string.IsNullOrWhiteSpace(school.OfficialHomepage))
             pages.Add((school.OfficialHomepage, false));
         if (!string.IsNullOrWhiteSpace(school.AdmissionsSourcePage))
