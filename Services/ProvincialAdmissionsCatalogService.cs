@@ -113,11 +113,16 @@ internal sealed class ProvincialAdmissionsCatalogService
 
         // Resolve the official website from CHSI's school-introduction page, then
         // inspect the official homepage for campus/profile sections. Limit work per refresh.
-        var enrichedTasks = discovered
+        var enrichmentCandidates = discovered.Concat(cached)
+            .Where(item => item.Projects is null && item.OfficialHomepage is null &&
+                item.Source.Contains("schoolInfo--schId-", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
             .OrderByDescending(item => keyUniversities.Any(key =>
                 string.Equals(key.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
-            .Take(6)
-            .Select(item => EnrichOfficialUniversityAsync(item, cancellationToken));
+            .Take(6);
+        var enrichedTasks = enrichmentCandidates.Select(item =>
+            EnrichOfficialUniversityAsync(item, cancellationToken));
         var enriched = (await Task.WhenAll(enrichedTasks)).ToList();
 
         var merged = keyUniversities.Concat(cached).Concat(enriched)
@@ -200,10 +205,19 @@ internal sealed class ProvincialAdmissionsCatalogService
                 .Take(12)
                 .ToArray();
 
-            return item with { OfficialHomepage = official, OfficialPages = pages };
+            var summary = ExtractMetaDescription(homepage);
+            return item with { OfficialHomepage = official, OfficialPages = pages, OfficialSummary = summary };
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch { return item; }
+    }
+
+    private static string? ExtractMetaDescription(string html)
+    {
+        var match = Regex.Match(html,
+            @"<meta\b(?=[^>]*(?:name|property)=['""](?:description|og:description)['""])[^>]*content=['""]([^'""]+)['""]",
+            RegexOptions.IgnoreCase);
+        return match.Success ? WebUtility.HtmlDecode(match.Groups[1].Value).Trim() : null;
     }
 
     private static bool IsPlausibleOfficialHomepage(string? address)
@@ -329,4 +343,5 @@ internal sealed record KeyUniversityRecord(
     string? OfficialHomepage, string? Province);
 internal sealed record UniversityDirectoryEntry(
     string Id, string Name, string Location, string Description, string Source,
-    string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null);
+    string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null,
+    string? OfficialSummary = null);
