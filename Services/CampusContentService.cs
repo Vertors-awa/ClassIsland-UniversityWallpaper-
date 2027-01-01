@@ -525,6 +525,9 @@ public sealed class CampusContentService
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
         bitmap.EndInit();
         bitmap.Freeze();
+        if (bitmap.PixelWidth < 1200 || bitmap.PixelHeight < 675 ||
+            (double)bitmap.PixelWidth / bitmap.PixelHeight < 1.2)
+            throw new InvalidDataException($"图片分辨率或宽高比不符合要求：{bitmap.PixelWidth}×{bitmap.PixelHeight}；最低要求 1200×675，宽高比不低于 1.2。");
 
         const int width = 1920, height = 1080;
         var visual = new DrawingVisual();
