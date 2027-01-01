@@ -68,7 +68,7 @@ public sealed class CampusContentService
 
     private async Task<List<University>> GetUniversitiesAsync(CancellationToken ct)
     {
-        var query = "SELECT ?school ?schoolLabel ?cityLabel WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* wd:Q3918. OPTIONAL { ?school wdt:P131 ?city. } SERVICE wikibase:label { bd:serviceParam wikibase:language \"zh,en\". } } LIMIT 500";
+        var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description)=\\"zh\\") } SERVICE wikibase:label { bd:serviceParam wikibase:language \\"zh,en\\". } } LIMIT 500";
         var url = "https://query.wikidata.org/sparql?format=json&query=" + Uri.EscapeDataString(query);
         using var response = await Http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
@@ -79,9 +79,10 @@ public sealed class CampusContentService
             var idUrl = row.GetProperty("school").GetProperty("value").GetString() ?? "";
             var id = idUrl.Split('/').LastOrDefault() ?? "";
             var name = row.GetProperty("schoolLabel").GetProperty("value").GetString() ?? "";
-            var city = row.TryGetProperty("cityLabel", out var c) ? c.GetProperty("value").GetString() : null;
+            var city = row.TryGetProperty("cityLabel", out var cityValue) ? cityValue.GetProperty("value").GetString() : null;
+            var description = row.TryGetProperty("description", out var descriptionValue) ? descriptionValue.GetProperty("value").GetString() : null;
             if (id.Length > 0 && name.Length > 1 && !name.StartsWith("Q", StringComparison.Ordinal))
-                var description = row.TryGetProperty("description", out var d) ? d.GetProperty("value").GetString() : null;\n                list.Add(new University(id, name, city ?? "中国大陆", description ?? "中国大陆高等教育机构", idUrl));
+                list.Add(new University(id, name, city ?? "中国大陆", description ?? "中国大陆高等教育机构", idUrl));
         }
         return list.DistinctBy(x => x.Id).ToList();
     }
