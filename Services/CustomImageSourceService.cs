@@ -13,6 +13,7 @@ public sealed class CustomImageSourceService
     
     private readonly PluginSettings _settings;
     public CustomImageSourceService(PluginSettings settings) => _settings = settings;
+    public PluginSettings Settings => _settings;
 
     public async Task<IReadOnlyList<SourceImage>> GetImagesAsync(string schoolName, CancellationToken ct)
     {
