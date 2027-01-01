@@ -121,7 +121,9 @@ internal static class SafeHttp
         // Steam++ / Watt Toolkit Hosts mode deliberately maps accelerated domains
         // to its local reverse proxy. Permit loopback only inside its managed hosts block.
         var steamHosts = IsSteamPlusManagedHost(host);
-        var allowedAddresses = resolved.Where(address =>
+        var normalizedAddresses = resolved.Select(address =>
+            steamHosts && address.Equals(IPAddress.Any) ? IPAddress.Loopback : address).ToArray();
+        var allowedAddresses = normalizedAddresses.Where(address =>
             !IsNonPublic(address) ||
             steamHosts && (IPAddress.IsLoopback(address) ||
                 address.IsIPv4MappedToIPv6 && IPAddress.IsLoopback(address.MapToIPv4()))).ToArray();
@@ -184,7 +186,7 @@ internal static class SafeHttp
                 if (!inManagedBlock) continue;
                 var fields = line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
                 if (fields.Length < 2 || !IPAddress.TryParse(fields[0], out var address) ||
-                    !IPAddress.IsLoopback(address))
+                    !(IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any)))
                     continue;
                 if (fields.Skip(1).Any(name => name.TrimEnd('.').Equals(host, StringComparison.OrdinalIgnoreCase)))
                     return true;
