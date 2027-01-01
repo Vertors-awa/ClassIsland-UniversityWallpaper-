@@ -107,3 +107,12 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 - 主体分割使用本地 U²-NetP ONNX 模型（当前约 4.36 MiB，Apache-2.0；模型来源为 [U²-Net](https://github.com/xuebinqin/U-2-Net)，ONNX 文件为 [rembg 官方 u2netp 发布资产](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)的镜像）。模型由仓库中的 `Data/Models/u2netp.onnx` 提供，不放入 CIPX。GitHub Actions 每周检查上游模型，并支持手动触发；首次合入同步工作流时会自动执行一次。工作流依次尝试 HF-Mirror、rembg 官方 GitHub Release、Hugging Face Hub，限制 20 MiB，并使用 ONNX Runtime 检查输入/输出张量契约后才提交模型和对应远程清单。插件拉取远程配置后同时启动模型更新；下载入口依次为 GitHub Contents API、jsDelivr、raw.githubusercontent.com。插件逐字节核对清单中的大小和 SHA-256，再验证 ONNX 输入/输出张量，最后原子替换本地模型；失败保留旧模型。图片不上传，推理在本机 CPU 完成。
 - 模型下载、校验或推理失败时自动退回普通平滑淡化；不会因此阻止壁纸切换或原壁纸恢复。模型更新随远程配置检查进行，默认每 6 小时检查配置和模型清单；模型哈希未变化时不重复下载。
 - 动画通过短暂设置桌面壁纸帧实现，不创建置顶覆盖窗口，不接管桌面图标、任务栏或鼠标输入。动画帧仅保存在插件临时目录，完成后清理。
+
+
+### 模型同步与下载链路补充
+
+- 仓库同步脚本先将模型和远程清单分别写入同目录临时文件，完成 ONNX 输入/输出契约校验后再替换正式文件；GitHub Actions 将二者作为同一个 Git commit 发布，避免把半写入文件推送到仓库。
+- 上游下载优先使用 rembg 官方 GitHub Release，其次 HF-Mirror，最后 Hugging Face Hub。HF 上游 revision 元数据不可用时使用可追溯的 release 标识，不影响模型字节的 SHA-256 校验。
+- 同步工作流除强制验证 GitHub Contents API 主下载入口外，还会独立探测 jsDelivr 和 raw.githubusercontent.com，并记录最终 URL 与 SHA-256 结果。备用 CDN 探测失败只产生警告，不阻断模型同步。
+- 如果本轮远程配置获取失败，插件会使用上一次已验证并缓存的模型清单重试模型下载；不会使用本轮未通过校验的配置，也不会覆盖本地旧模型。
+- 大陆网络可达性仍须以不同运营商和实际设备测试为准。GitHub Actions runner 的路由探测只能验证仓库端点在 runner 所处网络可用，不能代表中国大陆用户网络。
