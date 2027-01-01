@@ -141,7 +141,7 @@ public sealed class CampusContentService
         // MonoRoll is a mainland-oriented supplementary gallery. Only positively identified
         // university-related titles pass; ambiguous and explicitly non-university items are discarded
         // before any image bytes are downloaded or cached.
-        var monoRollImage = await FindMonoRollImageAsync(schoolName, cancellationToken);
+        var monoRollImage = await FindMonoRollImageAsync(schoolName, ct);
         if (monoRollImage is not null) return monoRollImage;
 
         if (!_customSources.Settings.Data.EnableInternationalSources) return null;
