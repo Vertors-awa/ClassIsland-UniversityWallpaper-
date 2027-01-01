@@ -83,19 +83,16 @@ public sealed class CampusContentService
         var bundledPath = Path.Combine(pluginDirectory, "Data", "universities.json");
         var cachePath = Path.Combine(_cacheFolder, "universities.json");
         var list = new List<University>();
-        if (_customSources.Settings.Data.EnableProvincialAdmissionsSources)
+        try
         {
-            try
-            {
-                var discovered = await new ProvincialAdmissionsCatalogService(_cacheFolder)
-                    .DiscoverAsync(pluginDirectory, ct);
-                list.AddRange(discovered.Select(item => new University(
-                    item.Id, item.Name, item.Location, item.Description, item.Source,
-                    item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary)));
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch { /* Provincial portals are optional; keep bundled and cached directories. */ }
+            var discovered = await new ProvincialAdmissionsCatalogService(_cacheFolder)
+                .DiscoverAsync(pluginDirectory, ct, _customSources.Settings.Data.EnableProvincialAdmissionsSources);
+            list.AddRange(discovered.Select(item => new University(
+                item.Id, item.Name, item.Location, item.Description, item.Source,
+                item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary)));
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch { /* Online directories are optional; keep bundled and cached directories. */ }
         try { if (File.Exists(bundledPath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(bundledPath, ct)) ?? new()); } catch { }
         try { if (File.Exists(cachePath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(cachePath, ct)) ?? new()); } catch { }
         // Wikidata is opt-in; default mainland-first startup makes no international directory request.
