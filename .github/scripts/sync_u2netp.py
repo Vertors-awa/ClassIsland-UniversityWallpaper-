@@ -86,19 +86,25 @@ def main() -> None:
             old_digest = hashlib.sha256(MODEL_PATH.read_bytes()).hexdigest()
         config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
         old_model = config.get("model") or {}
-        changed = digest != old_digest or digest != old_model.get("sha256")
+        source_revision = get_source_revision()
+        if old_model.get("sha256") == digest and old_model.get("sourceRevision"):
+            # Do not rewrite the manifest just because upstream metadata changed while
+            # the actual model weights stayed byte-for-byte identical.
+            source_revision = old_model["sourceRevision"]
+        new_model = {
+            "version": f"u2netp-{digest[:12]}",
+            "sha256": digest,
+            "sizeBytes": len(downloaded),
+            "sourceRevision": source_revision,
+        }
+        changed = digest != old_digest or new_model != old_model
 
         MODEL_PATH.write_bytes(downloaded)
         if changed:
             config["revision"] = int(config.get("revision", 0)) + 1
             now = datetime.now(timezone.utc).strftime("%Y%m%d")
             config["configVersion"] = f"model-{now}-{digest[:8]}"
-        config["model"] = {
-            "version": f"u2netp-{digest[:12]}",
-            "sha256": digest,
-            "sizeBytes": len(downloaded),
-            "sourceRevision": get_source_revision(),
-        }
+        config["model"] = new_model
         CONFIG_PATH.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(json.dumps({"changed": changed, "sha256": digest, "sizeBytes": len(downloaded), "revision": config["revision"]}, ensure_ascii=False))
     finally:
