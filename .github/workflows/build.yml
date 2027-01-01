@@ -19,6 +19,16 @@ jobs:
         run: dotnet restore .\ClassIsland.UniversityWallpaper.csproj
       - name: Publish and package
         run: dotnet publish .\ClassIsland.UniversityWallpaper.csproj -c Release --no-restore -p:CreateCipx=true
+      - name: Verify ClassIsland API assembly reference
+        shell: pwsh
+        run: |
+          $pluginDll = Get-ChildItem -Path .\bin -Filter ClassIsland.UniversityWallpaper.dll -Recurse | Where-Object { $_.FullName -notmatch '\\ref\\' } | Select-Object -First 1
+          if (-not $pluginDll) { throw "Plugin assembly not found." }
+          $assembly = [System.Reflection.Assembly]::LoadFrom($pluginDll.FullName)
+          $coreRefs = @($assembly.GetReferencedAssemblies() | Where-Object { $_.Name -eq "ClassIsland.Core" })
+          if ($coreRefs.Count -ne 1) { throw "Expected exactly one ClassIsland.Core AssemblyRef." }
+          if ($coreRefs[0].Version -ne [Version]"2.0.1.1") { throw "ClassIsland.Core AssemblyRef is $($coreRefs[0].Version), expected 2.0.1.1." }
+          Write-Host "Verified ClassIsland.Core AssemblyRef: $($coreRefs[0].FullName)"
       - name: Verify cipx package
         shell: pwsh
         run: |
@@ -32,7 +42,8 @@ jobs:
               if ($names -notcontains "manifest.yml") { throw "manifest.yml missing" }
               if ($names -notcontains "ClassIsland.UniversityWallpaper.dll") { throw "Plugin DLL missing" }
               if ($names -contains "ClassIsland.Core.dll") { throw "ClassIsland.Core.dll must not be bundled" }
-              Write-Host "Verified package: $($package.FullName)"
+              if (@($names | Where-Object { $_ -like "runtimes/*" }).Count -gt 0) { throw "Unneeded cross-platform native runtimes were bundled." }
+              Write-Host "Verified package: $($package.FullName) ($((Get-Item $package.FullName).Length) bytes)"
             } finally { $zip.Dispose() }
           }
       - uses: actions/upload-artifact@v4
