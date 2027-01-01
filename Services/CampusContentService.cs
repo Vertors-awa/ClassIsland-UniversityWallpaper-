@@ -945,6 +945,10 @@ public sealed class CampusContentService
         if (bitmap.PixelWidth < 320 || bitmap.PixelHeight < 180)
             throw new InvalidDataException($"图片分辨率过低：{bitmap.PixelWidth}×{bitmap.PixelHeight}；最低要求 320×180。");
 
+        // Keep a 16:9 desktop composition, but scale text sizing according to the
+        // detected source pixel density so low-resolution and 4K photos both fit cleanly.
+        var imageResolutionScale = Math.Clamp(
+            Math.Sqrt((double)bitmap.PixelWidth * bitmap.PixelHeight / (1920d * 1080d)), 0.72, 1.28);
         const int width = 1920, height = 1080;
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
@@ -958,7 +962,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(210, 8, 15, 28)), null, new Rect(72, 660, 1120, 340));
                 DrawText(dc, school.Name, 58, Brushes.White, new Rect(112, 710, 1020, 100), true);
                 DrawText(dc, school.Location, 29, Brushes.White, new Rect(116, 820, 1000, 55), false);
-                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 1000, 70, 21), Brushes.White, new Rect(116, 885, 1000, 70), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 1000, 70, 21 * imageResolutionScale), Brushes.White, new Rect(116, 885, 1000, 70), false);
             }
             else if (layout == 1)
             {
@@ -966,7 +970,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(225, 8, 15, 28)), null, new Rect(1330, 0, 590, height));
                 DrawText(dc, school.Name, 52, Brushes.White, new Rect(1380, 170, 480, 220), true);
                 DrawText(dc, school.Location, 27, Brushes.White, new Rect(1380, 420, 470, 100), false);
-                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 470, 250, 18), Brushes.White, new Rect(1380, 540, 470, 250), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 470, 250, 18 * imageResolutionScale), Brushes.White, new Rect(1380, 540, 470, 250), false);
             }
             else if (layout == 2)
             {
@@ -974,7 +978,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(245, 10, 18, 32)), null, new Rect(0, 760, width, 320));
                 DrawText(dc, school.Name, 52, Brushes.White, new Rect(76, 800, 800, 85), true);
                 DrawText(dc, school.Location, 26, Brushes.White, new Rect(80, 895, 700, 50), false);
-                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 980, 130, 19), Brushes.White, new Rect(850, 810, 980, 130), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 980, 130, 19 * imageResolutionScale), Brushes.White, new Rect(850, 810, 980, 130), false);
             }
             else
             {
@@ -982,7 +986,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(245, 10, 18, 32)), null, new Rect(1180, 0, 740, height));
                 DrawText(dc, school.Name, 52, Brushes.White, new Rect(1250, 190, 600, 190), true);
                 DrawText(dc, school.Location, 27, Brushes.White, new Rect(1250, 420, 600, 65), false);
-                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 600, 260, 18), Brushes.White, new Rect(1250, 520, 600, 260), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 600, 260, 18 * imageResolutionScale), Brushes.White, new Rect(1250, 520, 600, 260), false);
             }
             DrawText(dc, $"图片：{image.Title}  ·  作者：{image.Artist}  ·  许可：{image.License}  ·  来源：{image.SourcePage}",
                 12, Brushes.White, new Rect(35, 1038, 1850, 28), false);
