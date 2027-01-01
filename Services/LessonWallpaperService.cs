@@ -46,7 +46,7 @@ public sealed class LessonWallpaperService : IHostedService
     {
         _lessons.PostMainTimerTicked += OnTimerTick;
         _lessons.CurrentTimeStateChanged += OnStateChanged;
-        _showingPluginWallpaper = _wallpaper.HasBackup;
+        _showingPluginWallpaper = _wallpaper.IsLatestApplied;
         Synchronize();
         if (_settings.Data.AutomaticWallpaperEnabled && ShouldRefreshContent() && _lessons.CurrentState is not (TimeState.Breaking or TimeState.AfterSchool)) _ = RefreshContentAsync();
         _logger.LogInformation("大学校园动态壁纸已启动。");
