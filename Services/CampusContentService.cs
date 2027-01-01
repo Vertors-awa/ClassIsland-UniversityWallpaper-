@@ -22,9 +22,12 @@ public sealed class CampusContentService
     private readonly string _cacheFolder;
     private readonly string _historyFile;
     private readonly Random _random = new();
+    private readonly CustomImageSourceService _customSources;
 
-    public CampusContentService(string configFolder)
+
+    public CampusContentService(string configFolder, CustomImageSourceService customSources)
     {
+        _customSources = customSources;
         _configFolder = configFolder;
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
         _cacheFolder = Path.Combine(configFolder, "Cache");
@@ -89,6 +92,12 @@ public sealed class CampusContentService
 
     private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct)
     {
+        var custom = await _customSources.GetImagesAsync(schoolName, ct);
+        if (custom.Count > 0)
+        {
+            var candidate = custom[0];
+            return new LicensedImage(candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License, candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired);
+        }
         var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
         var url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" + search +
                   "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=2400&format=json";
