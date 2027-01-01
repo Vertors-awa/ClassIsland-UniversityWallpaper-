@@ -54,9 +54,10 @@ public sealed class WallpaperTransitionService
     {
         if (!File.Exists(targetPath)) return false;
         await _gate.WaitAsync().ConfigureAwait(false);
+        var preparedForApply = reverse;
         try
         {
-            if (!reverse) wallpaper.PrepareForTransition();
+            if (!reverse) { wallpaper.PrepareForTransition(); preparedForApply = true; }
             StartModelWarmup();
             var current = wallpaper.GetCurrentWallpaperPath();
             if (string.IsNullOrWhiteSpace(current) || !File.Exists(current))
@@ -66,8 +67,8 @@ public sealed class WallpaperTransitionService
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "壁纸动画失败，将直接应用目标壁纸。");
-            return wallpaper.ApplyTransitionFrame(targetPath);
+            _logger.LogWarning(ex, "壁纸动画失败，将直接应用目标壁纸（仅在原壁纸备份已成功建立后）。");
+            return preparedForApply && wallpaper.ApplyTransitionFrame(targetPath);
         }
         finally { _gate.Release(); }
     }
