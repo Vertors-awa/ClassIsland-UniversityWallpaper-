@@ -1,5 +1,5 @@
 using Avalonia;
-using Avalonia.Controls;
+using Avalonia.Controls;\nusing Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ClassIsland.Core.Abstractions.Controls;
