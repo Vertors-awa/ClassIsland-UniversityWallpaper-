@@ -709,9 +709,8 @@ public sealed class CampusContentService
         {
             if (!page.Value.TryGetProperty("imageinfo", out var infos) || infos.GetArrayLength() == 0) continue;
             var info = infos[0];
-            if (info.TryGetProperty("width", out var imageWidth) && imageWidth.GetInt32() < 1200) continue;
-            if (info.TryGetProperty("height", out var imageHeight) && imageHeight.GetInt32() < 675) continue;
-            if (info.TryGetProperty("width", out var ratioWidth) && info.TryGetProperty("height", out var ratioHeight) && ratioWidth.GetDouble() / ratioHeight.GetDouble() < 1.2) continue;
+            if (info.TryGetProperty("width", out var imageWidth) && imageWidth.GetInt32() < 320) continue;
+            if (info.TryGetProperty("height", out var imageHeight) && imageHeight.GetInt32() < 180) continue;
             if (!info.TryGetProperty("extmetadata", out var meta)) continue;
             string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
             var fileTitle = page.Value.GetProperty("title").GetString() ?? "";
@@ -905,9 +904,8 @@ public sealed class CampusContentService
             {
                 using var stream = new MemoryStream(bytes, writable: false);
                 var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
-                if (frame.PixelWidth < 1200 || frame.PixelHeight < 675 ||
-                    (double)frame.PixelWidth / frame.PixelHeight < 1.2)
-                    throw new InvalidDataException($"图片分辨率或宽高比不符合要求：{frame.PixelWidth}×{frame.PixelHeight}；最低要求 1200×675，宽高比不低于 1.2。");
+                if (frame.PixelWidth < 320 || frame.PixelHeight < 180)
+                    throw new InvalidDataException($"图片分辨率过低：{frame.PixelWidth}×{frame.PixelHeight}；最低要求 320×180。");
             }
             catch (Exception ex) { failure = ex; }
         });
@@ -939,9 +937,8 @@ public sealed class CampusContentService
         bitmap.CacheOption = BitmapCacheOption.OnLoad;
         bitmap.EndInit();
         bitmap.Freeze();
-        if (bitmap.PixelWidth < 1200 || bitmap.PixelHeight < 675 ||
-            (double)bitmap.PixelWidth / bitmap.PixelHeight < 1.2)
-            throw new InvalidDataException($"图片分辨率或宽高比不符合要求：{bitmap.PixelWidth}×{bitmap.PixelHeight}；最低要求 1200×675，宽高比不低于 1.2。");
+        if (bitmap.PixelWidth < 320 || bitmap.PixelHeight < 180)
+            throw new InvalidDataException($"图片分辨率过低：{bitmap.PixelWidth}×{bitmap.PixelHeight}；最低要求 320×180。");
 
         const int width = 1920, height = 1080;
         var visual = new DrawingVisual();
@@ -956,7 +953,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(210, 8, 15, 28)), null, new Rect(72, 660, 1120, 340));
                 DrawText(dc, school.Name, 58, Brushes.White, new Rect(112, 710, 1020, 100), true);
                 DrawText(dc, school.Location, 29, Brushes.White, new Rect(116, 820, 1000, 55), false);
-                DrawText(dc, school.Description, 23, Brushes.White, new Rect(116, 885, 1000, 70), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 1000, 70, 21), Brushes.White, new Rect(116, 885, 1000, 70), false);
             }
             else if (layout == 1)
             {
@@ -964,7 +961,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(225, 8, 15, 28)), null, new Rect(1330, 0, 590, height));
                 DrawText(dc, school.Name, 52, Brushes.White, new Rect(1380, 170, 480, 220), true);
                 DrawText(dc, school.Location, 27, Brushes.White, new Rect(1380, 420, 470, 100), false);
-                DrawText(dc, school.Description, 22, Brushes.White, new Rect(1380, 540, 470, 250), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 470, 250, 18), Brushes.White, new Rect(1380, 540, 470, 250), false);
             }
             else if (layout == 2)
             {
@@ -972,7 +969,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(245, 10, 18, 32)), null, new Rect(0, 760, width, 320));
                 DrawText(dc, school.Name, 52, Brushes.White, new Rect(76, 800, 800, 85), true);
                 DrawText(dc, school.Location, 26, Brushes.White, new Rect(80, 895, 700, 50), false);
-                DrawText(dc, school.Description, 22, Brushes.White, new Rect(850, 810, 980, 130), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 980, 130, 19), Brushes.White, new Rect(850, 810, 980, 130), false);
             }
             else
             {
@@ -980,7 +977,7 @@ public sealed class CampusContentService
                 dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(245, 10, 18, 32)), null, new Rect(1180, 0, 740, height));
                 DrawText(dc, school.Name, 52, Brushes.White, new Rect(1250, 190, 600, 190), true);
                 DrawText(dc, school.Location, 27, Brushes.White, new Rect(1250, 420, 600, 65), false);
-                DrawText(dc, school.Description, 22, Brushes.White, new Rect(1250, 520, 600, 260), false);
+                DrawText(dc, BuildUniversityIntroduction(school), AdaptiveFontSize(BuildUniversityIntroduction(school), 600, 260, 18), Brushes.White, new Rect(1250, 520, 600, 260), false);
             }
             DrawText(dc, $"图片：{image.Title}  ·  作者：{image.Artist}  ·  许可：{image.License}  ·  来源：{image.SourcePage}",
                 12, Brushes.White, new Rect(35, 1038, 1850, 28), false);
@@ -992,6 +989,30 @@ public sealed class CampusContentService
         encoder.Frames.Add(BitmapFrame.Create(render));
         using var file = File.Create(outputPath);
         encoder.Save(file);
+    }
+
+    private static string BuildUniversityIntroduction(University school)
+    {
+        var sections = new List<string>();
+        if (!string.IsNullOrWhiteSpace(school.Description))
+            sections.Add("学校概况\n" + school.Description.Trim());
+        if (!string.IsNullOrWhiteSpace(school.OfficialSummary))
+            sections.Add("办学与发展\n" + school.OfficialSummary.Trim());
+        if (!string.IsNullOrWhiteSpace(school.Projects))
+            sections.Add("高校类别\n" + school.Projects.Replace(",", " · "));
+        if (!string.IsNullOrWhiteSpace(school.Location))
+            sections.Add("所在地\n" + school.Location.Trim());
+        var text = string.Join("\n\n", sections);
+        return text.Length > 420 ? text[..420].TrimEnd() + "…" : text;
+    }
+
+    private static double AdaptiveFontSize(string text, double width, double height, double preferred)
+    {
+        var estimatedLines = Math.Max(1, text.Split('\n').Sum(line =>
+            Math.Max(1, (int)Math.Ceiling(line.Length * preferred / Math.Max(1, width)))));
+        var availableLines = Math.Max(1, height / (preferred * 1.45));
+        var scale = Math.Min(1.0, Math.Sqrt(availableLines / estimatedLines));
+        return Math.Clamp(preferred * scale, 13, preferred);
     }
 
     private static void DrawCover(DrawingContext dc, BitmapSource bitmap, Rect bounds)
