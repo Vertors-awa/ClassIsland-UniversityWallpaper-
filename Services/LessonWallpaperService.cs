@@ -332,7 +332,8 @@ public sealed class LessonWallpaperService : IHostedService
     private async Task RestoreOriginalAnimatedAsync(string original)
     {
         var ok = await _transitions.RestoreOriginalAsync(_wallpaper, original);
-        if (ok && _wallpaper.Restore()) _showingPluginWallpaper = false;
-        else _logger.LogWarning("壁纸动画恢复未完成；将执行直接恢复以确保原壁纸优先。");
+        if (ok && _wallpaper.Restore()) { _showingPluginWallpaper = false; return; }
+        _logger.LogWarning("壁纸动画恢复未完成；改为直接恢复以确保原壁纸优先。");
+        if (_wallpaper.Restore()) _showingPluginWallpaper = false;
     }
 }

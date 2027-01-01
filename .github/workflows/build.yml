@@ -41,6 +41,16 @@ jobs:
           if (-not (Test-Path $deps)) { throw "Plugin deps.json is required by AssemblyDependencyResolver." }
           Copy-Item $dll.FullName (Join-Path $stage "ClassIsland.UniversityWallpaper.dll") -Force
           Copy-Item $deps (Join-Path $stage "ClassIsland.UniversityWallpaper.deps.json") -Force
+          $onnxManaged = Get-ChildItem -Path $dll.DirectoryName -Filter "Microsoft.ML.OnnxRuntime.dll" -Recurse | Select-Object -First 1
+          if (-not $onnxManaged) { throw "Microsoft.ML.OnnxRuntime.dll is required for local subject segmentation." }
+          Copy-Item $onnxManaged.FullName (Join-Path $stage "Microsoft.ML.OnnxRuntime.dll") -Force
+          $tensorManaged = Get-ChildItem -Path $dll.DirectoryName -Filter "System.Numerics.Tensors.dll" -Recurse | Select-Object -First 1
+          if ($tensorManaged) { Copy-Item $tensorManaged.FullName (Join-Path $stage "System.Numerics.Tensors.dll") -Force }
+          $onnxNative = Get-ChildItem -Path $dll.DirectoryName -Filter "onnxruntime.dll" -Recurse | Where-Object { $_.FullName -match "[\\/]runtimes[\\/]win-x64[\\/]native[\\/]onnxruntime.dll$" } | Select-Object -First 1
+          if (-not $onnxNative) { throw "ONNX Runtime win-x64 native library is missing." }
+          $nativeStage = Join-Path $stage "runtimes\\win-x64\\native"
+          New-Item -ItemType Directory -Force -Path $nativeStage | Out-Null
+          Copy-Item $onnxNative.FullName (Join-Path $nativeStage "onnxruntime.dll") -Force
           Copy-Item .\manifest.yml (Join-Path $stage "manifest.yml") -Force
           Copy-Item .\README.md (Join-Path $stage "README.md") -Force
           New-Item -ItemType Directory -Force -Path (Join-Path $stage "Data") | Out-Null
@@ -57,11 +67,12 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
           try {
             $names = @($zip.Entries | ForEach-Object FullName)
-            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json")
+            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "Microsoft.ML.OnnxRuntime.dll", "runtimes/win-x64/native/onnxruntime.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json")
             foreach ($entry in $required) {
               if ($names -notcontains $entry) { throw "$entry missing from cipx." }
             }
-            $unexpected = @($names | Where-Object { $_ -notin $required -and $_ -ne "Data/" })
+            $allowed = @($required) + @("Data/", "runtimes/", "runtimes/win-x64/", "runtimes/win-x64/native/")
+          $unexpected = @($names | Where-Object { $_ -notin $allowed -and $_ -ne "Data/" })
             if ($unexpected.Count -gt 0) { throw "Unexpected dependency or runtime files in lean package: $($unexpected -join ', ')" }
             Write-Host "Verified lean cipx: $($package.Length) bytes"
           } finally { $zip.Dispose() }

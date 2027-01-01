@@ -8,9 +8,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Extensions.Logging;
 using Microsoft.ML.OnnxRuntime;
@@ -85,9 +83,10 @@ public sealed class WallpaperTransitionService
 
             try
             {
-                var mask = CreateSubjectMask(target);
-                foreground = CreateForeground(target, mask);
-                blurred = CreateBlurred(target);
+                var segmentationSource = reverse ? current : target;
+                var mask = CreateSubjectMask(segmentationSource);
+                foreground = CreateForeground(segmentationSource, mask);
+                blurred = CreateBlurred(segmentationSource);
                 useLayered = true;
                 _logger.LogInformation("U²-NetP 主体分割完成，使用分层壁纸过渡。");
             }
@@ -134,7 +133,7 @@ public sealed class WallpaperTransitionService
             for (var i = 0; i < frames.Count; i++)
             {
                 if (!wallpaper.ApplyTransitionFrame(frames[i])) return wallpaper.ApplyTransitionFrame(targetPath);
-                var remaining = frameInterval - (int)stopwatch.ElapsedMilliseconds + i * frameInterval;
+                var remaining = (i + 1) * frameInterval - (int)stopwatch.ElapsedMilliseconds;
                 if (remaining > 0) Thread.Sleep(remaining);
             }
             return wallpaper.ApplyTransitionFrame(targetPath);
@@ -149,11 +148,12 @@ public sealed class WallpaperTransitionService
     private float[] CreateSubjectMask(BitmapSource source)
     {
         EnsureModel();
-        using var session = new InferenceSession(_modelPath, new SessionOptions
+        using var sessionOptions = new SessionOptions
         {
             GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_ALL,
             IntraOpNumThreads = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2))
-        });
+        };
+        using var session = new InferenceSession(_modelPath, sessionOptions);
 
         var small = Resize(source, 320, 320);
         var converted = new FormatConvertedBitmap(small, PixelFormats.Bgra32, null, 0);
@@ -251,20 +251,11 @@ public sealed class WallpaperTransitionService
 
     private static BitmapSource CreateBlurred(BitmapSource source)
     {
-        var visual = new DrawingVisual();
-        using (var dc = visual.RenderOpen())
-        {
-            var image = new Image { Source = source, Width = source.PixelWidth, Height = source.PixelHeight,
-                Effect = new BlurEffect { Radius = 18, KernelType = KernelType.Gaussian } };
-            image.Measure(new Size(source.PixelWidth, source.PixelHeight));
-            image.Arrange(new Rect(0, 0, source.PixelWidth, source.PixelHeight));
-            dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, source.PixelWidth, source.PixelHeight));
-            dc.DrawImage(source, new Rect(0, 0, source.PixelWidth, source.PixelHeight));
-        }
-        var bitmap = new RenderTargetBitmap(source.PixelWidth, source.PixelHeight, 96, 96, PixelFormats.Pbgra32);
-        bitmap.Render(visual);
-        bitmap.Freeze();
-        return bitmap;
+        // A low-resolution round trip creates a deterministic, inexpensive soft-focus base.
+        // It avoids a full-frame convolution and keeps the animation responsive on CPU-only PCs.
+        var smallWidth = Math.Max(1, source.PixelWidth / 12);
+        var smallHeight = Math.Max(1, source.PixelHeight / 12);
+        return Resize(Resize(source, smallWidth, smallHeight), source.PixelWidth, source.PixelHeight);
     }
 
     private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground, double backgroundProgress, double foregroundOpacity)
