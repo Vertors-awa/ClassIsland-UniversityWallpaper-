@@ -52,6 +52,8 @@ public sealed class PluginSettingsData
     public bool Show985Universities { get; set; } = true;
     public bool Show211Universities { get; set; } = true;
     public bool ShowOtherUniversities { get; set; } = true;
+    // Remote GitHub configuration is opt-out; disabling it uses only local/bundled configuration.
+    public bool RemoteConfigurationEnabled { get; set; } = true;
     public List<SourceDefinition> Sources { get; set; } = new();
 }
 
