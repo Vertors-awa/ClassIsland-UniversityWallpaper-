@@ -175,6 +175,17 @@ public sealed class CampusContentService
                 active.ValueKind == JsonValueKind.String)
                 previousFileName = active.GetString();
         }
+        else
+        {
+            // Preserve the best existing legacy cache as the rollback target on first upgrade.
+            previousFileName = Directory.EnumerateFiles(_wallpapersFolder)
+                .Where(path => !string.Equals(Path.GetFullPath(path), Path.GetFullPath(imagePath), StringComparison.OrdinalIgnoreCase))
+                .Where(path => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp")
+                .Where(path => File.Exists(Path.ChangeExtension(path, ".source.json")) && new FileInfo(path).Length > 0)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .Select(Path.GetFileName)
+                .FirstOrDefault();
+        }
 
         var manifest = JsonSerializer.Serialize(new
         {
