@@ -113,8 +113,11 @@ internal sealed class ProvincialAdmissionsCatalogService
 
         // Resolve the official website from CHSI's school-introduction page, then
         // inspect the official homepage for campus/profile sections. Limit work per refresh.
-        var enrichedTasks = discovered.Take(6).Select(item =>
-            EnrichOfficialUniversityAsync(item, cancellationToken));
+        var enrichedTasks = discovered
+            .OrderByDescending(item => keyUniversities.Any(key =>
+                string.Equals(key.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
+            .Take(6)
+            .Select(item => EnrichOfficialUniversityAsync(item, cancellationToken));
         var enriched = (await Task.WhenAll(enrichedTasks)).ToList();
 
         var merged = keyUniversities.Concat(cached).Concat(enriched)
