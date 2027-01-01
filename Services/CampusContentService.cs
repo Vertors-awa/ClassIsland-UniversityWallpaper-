@@ -100,6 +100,8 @@ public sealed class CampusContentService
         {
             if (!page.Value.TryGetProperty("imageinfo", out var infos) || infos.GetArrayLength() == 0) continue;
             var info = infos[0];
+            if (info.TryGetProperty("width", out var imageWidth) && imageWidth.GetInt32() < 1200) continue;
+            if (info.TryGetProperty("height", out var imageHeight) && imageHeight.GetInt32() < 675) continue;
             if (!info.TryGetProperty("extmetadata", out var meta)) continue;
             string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
             var license = Get("LicenseShortName");
@@ -142,27 +144,85 @@ public sealed class CampusContentService
 
     private static void ComposeWallpaper(string imagePath, string outputPath, University school, LicensedImage image)
     {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { ComposeWallpaperCore(imagePath, outputPath, school, image); }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null) throw new InvalidOperationException("生成校园壁纸失败。", failure);
+    }
+
+    private static void ComposeWallpaperCore(string imagePath, string outputPath, University school, LicensedImage image)
+    {
         var bitmap = new BitmapImage();
-        bitmap.BeginInit(); bitmap.UriSource = new Uri(imagePath); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.EndInit(); bitmap.Freeze();
+        bitmap.BeginInit();
+        bitmap.UriSource = new Uri(imagePath);
+        bitmap.CacheOption = BitmapCacheOption.OnLoad;
+        bitmap.EndInit();
+        bitmap.Freeze();
+
         const int width = 1920, height = 1080;
         var visual = new DrawingVisual();
         using (var dc = visual.RenderOpen())
         {
             dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, width, height));
-            var scale = Math.Max((double)width / bitmap.PixelWidth, (double)height / bitmap.PixelHeight);
-            var w = bitmap.PixelWidth * scale; var h = bitmap.PixelHeight * scale;
-            dc.DrawImage(bitmap, new Rect((width - w) / 2, (height - h) / 2, w, h));
-            dc.DrawRectangle(new LinearGradientBrush(Color.FromArgb(225, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), 90), null, new Rect(0, 0, width, height));
-            dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(205, 8, 15, 28)), null, new Rect(72, 660, 1120, 340));
-            DrawText(dc, school.Name, 58, Brushes.White, new Rect(112, 710, 1020, 100), true);
-            DrawText(dc, school.Location, 29, Brushes.White, new Rect(116, 820, 1000, 55), false);
-            DrawText(dc, school.Description, 23, Brushes.White, new Rect(116, 885, 1000, 70), false);
-            DrawText(dc, $"图片：{image.Title}  ·  作者：{image.Artist}  ·  许可：{image.License}  ·  来源：{image.SourcePage}", 13, Brushes.White, new Rect(72, 1030, 1770, 30), false);
+            var layout = Math.Abs(school.Id.GetHashCode()) % 4;
+            if (layout == 0)
+            {
+                DrawCover(dc, bitmap, new Rect(0, 0, width, height));
+                dc.DrawRectangle(new LinearGradientBrush(Color.FromArgb(220, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), 90), null, new Rect(0, 0, width, height));
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(210, 8, 15, 28)), null, new Rect(72, 660, 1120, 340));
+                DrawText(dc, school.Name, 58, Brushes.White, new Rect(112, 710, 1020, 100), true);
+                DrawText(dc, school.Location, 29, Brushes.White, new Rect(116, 820, 1000, 55), false);
+                DrawText(dc, school.Description, 23, Brushes.White, new Rect(116, 885, 1000, 70), false);
+            }
+            else if (layout == 1)
+            {
+                DrawCover(dc, bitmap, new Rect(0, 0, width, height));
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(225, 8, 15, 28)), null, new Rect(1330, 0, 590, height));
+                DrawText(dc, school.Name, 52, Brushes.White, new Rect(1380, 170, 480, 220), true);
+                DrawText(dc, school.Location, 27, Brushes.White, new Rect(1380, 420, 470, 100), false);
+                DrawText(dc, school.Description, 22, Brushes.White, new Rect(1380, 540, 470, 250), false);
+            }
+            else if (layout == 2)
+            {
+                DrawCover(dc, bitmap, new Rect(0, 0, width, 760));
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(245, 10, 18, 32)), null, new Rect(0, 760, width, 320));
+                DrawText(dc, school.Name, 52, Brushes.White, new Rect(76, 800, 800, 85), true);
+                DrawText(dc, school.Location, 26, Brushes.White, new Rect(80, 895, 700, 50), false);
+                DrawText(dc, school.Description, 22, Brushes.White, new Rect(850, 810, 980, 130), false);
+            }
+            else
+            {
+                DrawCover(dc, bitmap, new Rect(0, 0, 1180, height));
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(245, 10, 18, 32)), null, new Rect(1180, 0, 740, height));
+                DrawText(dc, school.Name, 52, Brushes.White, new Rect(1250, 190, 600, 190), true);
+                DrawText(dc, school.Location, 27, Brushes.White, new Rect(1250, 420, 600, 65), false);
+                DrawText(dc, school.Description, 22, Brushes.White, new Rect(1250, 520, 600, 260), false);
+            }
+            DrawText(dc, $"图片：{image.Title}  ·  作者：{image.Artist}  ·  许可：{image.License}  ·  来源：{image.SourcePage}",
+                12, Brushes.White, new Rect(35, 1038, 1850, 28), false);
         }
+
         var render = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         render.Render(visual);
-        var encoder = new JpegBitmapEncoder { QualityLevel = 92 }; encoder.Frames.Add(BitmapFrame.Create(render));
-        using var file = File.Create(outputPath); encoder.Save(file);
+        var encoder = new JpegBitmapEncoder { QualityLevel = 92 };
+        encoder.Frames.Add(BitmapFrame.Create(render));
+        using var file = File.Create(outputPath);
+        encoder.Save(file);
+    }
+
+    private static void DrawCover(DrawingContext dc, BitmapSource bitmap, Rect bounds)
+    {
+        var scale = Math.Max(bounds.Width / bitmap.PixelWidth, bounds.Height / bitmap.PixelHeight);
+        var width = bitmap.PixelWidth * scale;
+        var height = bitmap.PixelHeight * scale;
+        dc.DrawImage(bitmap, new Rect(bounds.X + (bounds.Width - width) / 2,
+            bounds.Y + (bounds.Height - height) / 2, width, height));
     }
 
     private static void DrawText(DrawingContext dc, string text, double size, Brush brush, Rect bounds, bool bold)
