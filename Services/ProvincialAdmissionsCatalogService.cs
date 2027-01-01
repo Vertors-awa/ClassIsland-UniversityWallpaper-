@@ -129,9 +129,14 @@ internal sealed class ProvincialAdmissionsCatalogService
             .Select(group => group.First())
             .OrderByDescending(item => keyUniversities.Any(key =>
                 string.Equals(key.Name, item.Name, StringComparison.OrdinalIgnoreCase)))
-            .Take(12);
-        var enrichedTasks = enrichmentCandidates.Select(item =>
-            EnrichOfficialUniversityAsync(item, cancellationToken));
+            .Take(20);
+        using var enrichmentConcurrency = new SemaphoreSlim(4, 4);
+        var enrichedTasks = enrichmentCandidates.Select(async item =>
+        {
+            await enrichmentConcurrency.WaitAsync(cancellationToken);
+            try { return await EnrichOfficialUniversityAsync(item, cancellationToken); }
+            finally { enrichmentConcurrency.Release(); }
+        });
         var enriched = (await Task.WhenAll(enrichedTasks)).ToList();
 
         var merged = keyUniversities.Concat(cached).Concat(enriched)
