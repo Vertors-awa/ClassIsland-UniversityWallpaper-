@@ -64,14 +64,39 @@ public sealed class CampusContentService
                 var image = await FindLicensedImageAsync(school.Name, cancellationToken);
                 if (image is null) continue;
                 var imagePath = await CacheImageAsync(image, cancellationToken);
-                var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}.jpg");
-                ComposeWallpaper(imagePath, output, school, image);
-                history.Add(school.Id);
-                SaveHistory(history);
-                File.WriteAllText(Path.ChangeExtension(output, ".source.json"),
-                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, school.Projects, school.OfficialHomepage, school.OfficialPages, school.OfficialSummary, image.Title, image.SourcePage, image.License, image.LicenseUrl, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
-                    new JsonSerializerOptions { WriteIndented = true }));
-                return output;
+                var resourceId = Guid.NewGuid().ToString("N");
+                var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}-{resourceId[..8]}.jpg");
+                var pendingImage = Path.Combine(_cacheFolder, $"campus-{resourceId}.pending");
+                var metadataPath = Path.ChangeExtension(output, ".source.json");
+                var pendingMetadata = metadataPath + ".tmp";
+                try
+                {
+                    // Prepare both members before publishing either resource. The metadata is
+                    // published first; the wallpaper enumerator only accepts images with metadata.
+                    ComposeWallpaper(imagePath, pendingImage, school, image);
+                    var metadata = JsonSerializer.Serialize(new
+                    {
+                        ResourceId = resourceId,
+                        SchoolId = school.Id,
+                        Layout = GetLayout(school.Id),
+                        school.Name, school.Location, school.Description, school.Source, school.Projects,
+                        school.OfficialHomepage, school.OfficialPages, school.OfficialSummary,
+                        image.Title, image.SourcePage, image.License, image.LicenseUrl,
+                        image.Artist, image.Credit, image.AttributionRequired,
+                        RetrievedAtUtc = DateTime.UtcNow
+                    }, new JsonSerializerOptions { WriteIndented = true });
+                    await File.WriteAllTextAsync(pendingMetadata, metadata, cancellationToken);
+                    File.Move(pendingMetadata, metadataPath, true);
+                    File.Move(pendingImage, output);
+                    history.Add(school.Id);
+                    SaveHistory(history);
+                    return output;
+                }
+                finally
+                {
+                    if (File.Exists(pendingImage)) File.Delete(pendingImage);
+                    if (File.Exists(pendingMetadata)) File.Delete(pendingMetadata);
+                }
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -361,7 +386,7 @@ public sealed class CampusContentService
         using (var dc = visual.RenderOpen())
         {
             dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, width, height));
-            var layout = (int)((uint)school.Id.GetHashCode() % 4);
+            var layout = GetLayout(school.Id);
             if (layout == 0)
             {
                 DrawCover(dc, bitmap, new Rect(0, 0, width, height));
@@ -431,6 +456,7 @@ public sealed class CampusContentService
         catch { return new(); }
     }
     private void SaveHistory(HashSet<string> history) => File.WriteAllText(_historyFile, JsonSerializer.Serialize(history));
+    private static int GetLayout(string schoolId) => (int)((uint)schoolId.GetHashCode() % 4);
     private static string SafeName(string value) => string.Concat(value.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
     private static string StripHtml(string value) => System.Text.RegularExpressions.Regex.Replace(value, "<.*?>", "").Trim();
     private sealed record University(string Id, string Name, string Location, string Description, string Source,
