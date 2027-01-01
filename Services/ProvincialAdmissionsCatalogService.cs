@@ -198,7 +198,8 @@ internal sealed class ProvincialAdmissionsCatalogService
                     "教育部历史工程名单：" + string.Join("、", item.Projects ?? Array.Empty<string>()),
                     item.OfficialListSource,
                     item.OfficialHomepage,
-                    string.Join(",", item.Projects ?? Array.Empty<string>())))
+                    string.Join(",", item.Projects ?? Array.Empty<string>()),
+                    item.OfficialImagePages))
                 .ToList() ?? new();
         }
         catch { return new(); }
@@ -388,7 +389,7 @@ internal sealed class ProvincialAdmissionsCatalogService
 internal sealed record KeyUniversityCatalog(KeyUniversityRecord[]? Universities);
 internal sealed record KeyUniversityRecord(
     string Id, string Name, string[]? Projects, string OfficialListSource,
-    string? OfficialHomepage, string? Province);
+    string? OfficialHomepage, string? Province, string[]? OfficialImagePages = null);
 internal sealed record UniversityDirectoryEntry(
     string Id, string Name, string Location, string Description, string Source,
     string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null,
