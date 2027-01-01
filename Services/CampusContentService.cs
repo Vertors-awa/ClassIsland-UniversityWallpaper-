@@ -497,23 +497,28 @@ public sealed class CampusContentService
         };
         if (rejected.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase))) return false;
 
-        // Generic words such as 校门、操场、教学楼 are not sufficient to prove university identity.
-        if (!string.IsNullOrWhiteSpace(schoolName) &&
-            value.Contains(schoolName, StringComparison.OrdinalIgnoreCase)) return true;
-
         string[] institutionEvidence =
         {
-            "大学", "学院", "高校", "研究生院", "本科生院"
+            "大学", "学院", "高校", "研究生院", "本科生院",
+            "university", "college", "institute"
         };
         string[] campusEvidence =
         {
-            "校园", "校门", "操场", "教学楼", "图书馆", "宿舍", "校区", "校史馆"
+            "校园", "校门", "操场", "教学楼", "图书馆", "宿舍", "校区", "校史馆",
+            "campus", "building", "library", "dormitory", "residence", "gate",
+            "hall", "walkway", "grounds", "student centre", "student center"
         };
 
-        // Require both an institution-level marker and a campus-place marker.
-        // A vague title such as“学院纹理”or“操场”must not pass by itself.
-        return institutionEvidence.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase)) &&
-               campusEvidence.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase));
+        var hasCampusEvidence = campusEvidence.Any(word =>
+            value.Contains(word, StringComparison.OrdinalIgnoreCase));
+        var hasInstitutionEvidence = institutionEvidence.Any(word =>
+            value.Contains(word, StringComparison.OrdinalIgnoreCase));
+        var exactSchoolMatch = !string.IsNullOrWhiteSpace(schoolName) &&
+            value.Contains(schoolName, StringComparison.OrdinalIgnoreCase);
+
+        // Even an exact university name is insufficient by itself: require a campus-place
+        // marker as well. This avoids selecting logos, portraits and unrelated university files.
+        return hasCampusEvidence && (exactSchoolMatch || hasInstitutionEvidence);
     }
 
     private static async Task<List<LicensedImage>> GetMonoRollImagesAsync(CancellationToken ct)
