@@ -84,6 +84,7 @@ public sealed class CampusContentService
         LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
         LastOpenverseDiagnostic = "Openverse 尚未检查。";
         LastCommonsDiagnostic = "Wikimedia Commons 尚未检查。";
+        LastOfficialSourceDiagnostic = "高校官网/省级招考平台图片来源尚未检查。";
         try
         {
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
@@ -577,7 +578,7 @@ public sealed class CampusContentService
     private static string DecodeOfficialPage(byte[] bytes)
     {
         var prefix = System.Text.Encoding.ASCII.GetString(bytes, 0, Math.Min(bytes.Length, 4096));
-        var charset = Regex.Match(prefix, @"charset\s*=\s*['\"]?(?<name>[-\w]+)", RegexOptions.IgnoreCase)
+        var charset = Regex.Match(prefix, @"charset\s*=\s*['""]?(?<name>[-\w]+)", RegexOptions.IgnoreCase)
             .Groups["name"].Value;
         if (charset.Contains("gb", StringComparison.OrdinalIgnoreCase) || charset.Contains("936", StringComparison.OrdinalIgnoreCase))
         {
