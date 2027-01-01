@@ -103,34 +103,41 @@ public sealed class CampusContentService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 report.UniversitiesTried++;
-                var image = await FindLicensedImageAsync(school.Name, cancellationToken);
-                if (image is null) continue;
-                report.ImagesFound++;
-                report.UniversityName = school.Name;
-                report.UniversityLocation = school.Location;
-                report.UniversityDescription = school.Description;
-                report.ImageTitle = image.Title;
-                report.ImageSource = image.SourcePage;
-                report.License = image.License;
-                report.Artist = image.Artist;
-                report.Credit = image.Credit;
-                report.AttributionRequired =
-                    image.AttributionRequired.Equals("true", StringComparison.OrdinalIgnoreCase) ||
-                    image.AttributionRequired.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
-                    image.AttributionRequired.Equals("required", StringComparison.OrdinalIgnoreCase);
+                var rejectedImageUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                LicensedImage? image = null;
+                string? imagePath = null;
+                while (true)
+                {
+                    image = await FindLicensedImageAsync(school.Name, cancellationToken, rejectedImageUrls);
+                    if (image is null) break;
+                    report.ImagesFound++;
+                    report.UniversityName = school.Name;
+                    report.UniversityLocation = school.Location;
+                    report.UniversityDescription = school.Description;
+                    report.ImageTitle = image.Title;
+                    report.ImageSource = image.SourcePage;
+                    report.License = image.License;
+                    report.Artist = image.Artist;
+                    report.Credit = image.Credit;
+                    report.AttributionRequired =
+                        image.AttributionRequired.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+                        image.AttributionRequired.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+                        image.AttributionRequired.Equals("required", StringComparison.OrdinalIgnoreCase);
 
-                string imagePath;
-                try
-                {
-                    imagePath = await CacheImageAsync(image, cancellationToken);
+                    try
+                    {
+                        imagePath = await CacheImageAsync(image, cancellationToken);
+                        break;
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                    catch (Exception ex)
+                    {
+                        report.ImageDownloadFailures++;
+                        report.SourceDiagnostics.Add($"图片下载失败（{image.Title}）：{DescribeException(ex)}；继续尝试该校其他图片来源。");
+                        rejectedImageUrls.Add(image.DownloadUrl);
+                    }
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                catch (Exception ex)
-                {
-                    report.ImageDownloadFailures++;
-                    report.SourceDiagnostics.Add($"图片下载失败（{image.Title}）：{DescribeException(ex)}");
-                    continue;
-                }
+                if (image is null || imagePath is null) continue;
                 var resourceId = Guid.NewGuid().ToString("N");
                 var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}-{resourceId[..8]}.jpg");
                 var pendingImage = Path.Combine(_cacheFolder, $"campus-{resourceId}.pending");
@@ -329,7 +336,7 @@ public sealed class CampusContentService
             .ToList();
     }
 
-    private async Task<LicensedImage?> FindOpenverseImageAsync(string schoolName, CancellationToken ct)
+    private async Task<LicensedImage?> FindOpenverseImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
         try
         {
@@ -388,7 +395,8 @@ public sealed class CampusContentService
                 var sourcePage = Get("foreign_landing_url");
                 if (string.IsNullOrWhiteSpace(license) ||
                     string.IsNullOrWhiteSpace(artist) && license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ||
-                    string.IsNullOrWhiteSpace(imageUrl) || string.IsNullOrWhiteSpace(sourcePage))
+                    string.IsNullOrWhiteSpace(imageUrl) || string.IsNullOrWhiteSpace(sourcePage) ||
+                    excludedUrls?.Contains(imageUrl) == true)
                 {
                     rejected++;
                     continue;
@@ -409,24 +417,24 @@ public sealed class CampusContentService
         return null;
     }
 
-    private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct)
+    private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
-        var custom = await _customSources.GetImagesAsync(schoolName, ct);
-        if (custom.Count > 0)
-        {
-            var candidate = custom[0];
-            return new LicensedImage(candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License, candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired);
-        }
+        var custom = await _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
+        var customCandidate = custom.FirstOrDefault();
+        if (customCandidate is not null)
+            return new LicensedImage(customCandidate.Title, customCandidate.DownloadUrl, customCandidate.SourcePage,
+                customCandidate.License, customCandidate.LicenseUrl, customCandidate.Artist,
+                customCandidate.Credit, customCandidate.AttributionRequired);
 
         // MonoRoll is a mainland-oriented supplementary gallery. Only positively identified
         // university-related titles pass; ambiguous and explicitly non-university items are discarded
         // before any image bytes are downloaded or cached.
-        var monoRollImage = await FindMonoRollImageAsync(schoolName, ct);
+        var monoRollImage = await FindMonoRollImageAsync(schoolName, ct, excludedUrls);
         if (monoRollImage is not null) return monoRollImage;
 
         if (!_customSources.Settings.Data.EnableInternationalSources) return null;
 
-        var openverseImage = await FindOpenverseImageAsync(schoolName, ct);
+        var openverseImage = await FindOpenverseImageAsync(schoolName, ct, excludedUrls);
         if (openverseImage is not null) return openverseImage;
         try
         {
@@ -465,7 +473,7 @@ public sealed class CampusContentService
                 continue;
             var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() :
                 info.GetProperty("url").GetString();
-            if (string.IsNullOrWhiteSpace(imageUrl)) continue;
+            if (string.IsNullOrWhiteSpace(imageUrl) || excludedUrls?.Contains(imageUrl) == true) continue;
             return new LicensedImage(fileTitle.Length > 0 ? fileTitle : "Wikimedia Commons image",
                 imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
                 license, Get("LicenseUrl"), artist, Get("Credit"), Get("AttributionRequired"));
@@ -476,12 +484,13 @@ public sealed class CampusContentService
         return null;
     }
 
-    private async Task<LicensedImage?> FindMonoRollImageAsync(string schoolName, CancellationToken ct)
+    private async Task<LicensedImage?> FindMonoRollImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
         var images = await GetMonoRollImagesAsync(ct);
         if (images.Count == 0) return null;
         var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
-        var candidates = images.Where(image => IsUniversityPhotoCandidate(image.Title, schoolName, blockedKeywords)).ToList();
+        var candidates = images.Where(image => IsUniversityPhotoCandidate(image.Title, schoolName, blockedKeywords) &&
+            excludedUrls?.Contains(image.DownloadUrl) != true).ToList();
         if (candidates.Count == 0) return null;
         return candidates[_random.Next(candidates.Count)];
     }
