@@ -132,3 +132,12 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 - 图片仍需通过校园场景标题/上下文筛选、下载安全检查、有效图像解码及至少 1200×675 分辨率校验。未通过时继续尝试该校其它图片候选，旧活动壁纸不被替换。
 - 官方页面 HTML 缓存 1 小时；单个站点超时后进入 30 分钟冷却，避免多校目录造成重复等待。页面请求使用 DNS 固定目标 IP、TLS 正常校验及现有安全 HTTP 限制。
 - 大陆网络可达性需以用户实际网络实测为准；检索引擎能索引页面不等于目标设备可以直接访问页面或图片 CDN。
+
+
+## 985/211 高校官网图片目录
+
+- `Data/key-universities.json` now carries manually searched, verified official homepage URLs and campus-image/gallery page URLs for 985/211 schools. The first search pass checked all 112 entries and added direct image-page sources for 54 schools; 56 official homepages have been verified so far.
+- Image pages include official campus scenery galleries, official admissions-site campus photos, official news/communications pages, and official alumni/administrative sub-sites under the university's domain.
+- The crawler loads these pages before generic sources and keeps each page associated with its university. Only same-host or official subdomain pages are accepted; external unrelated domains are not allowed.
+- The source directory is additive: missing pages remain pending and can be filled in later. Search-result discovery is not equivalent to successful download; every image still passes campus-context, file decoding, minimum-resolution, network safety and local personal-use checks.
+- The first search pass intentionally excludes unrelated affiliated-campus content when it cannot be reliably attributed to the main university.
