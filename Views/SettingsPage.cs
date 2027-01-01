@@ -12,7 +12,7 @@ namespace ClassIsland.UniversityWallpaper.Views;
 public sealed class SettingsPage : SettingsPageBase
 {
     private readonly LessonWallpaperService _service;
-    private readonly TextBlock _status;
+    private readonly TextBlock _status;\n    private readonly ToggleSwitch _automaticSwitch;
 
     public SettingsPage(LessonWallpaperService service)
     {
@@ -25,11 +25,19 @@ public sealed class SettingsPage : SettingsPageBase
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
 
+        var autoSection = new StackPanel { Spacing = 8 };
+        autoSection.Children.Add(new TextBlock { Text = "全局自动管理", FontSize = 16, FontWeight = FontWeight.SemiBold });
+        autoSection.Children.Add(new TextBlock { Text = "关闭后插件不会自动切换壁纸，测试按钮也不能绕过此开关；上课状态仍优先触发原壁纸恢复。", TextWrapping = TextWrapping.Wrap, Opacity = 0.68 });
+        _automaticSwitch = new ToggleSwitch { Content = "启用自动壁纸管理", IsChecked = true };
+        _automaticSwitch.IsCheckedChanged += (_, _) => _service.SetAutomaticEnabled(_automaticSwitch.IsChecked ?? false);
+        autoSection.Children.Add(_automaticSwitch);
+        root.Children.Add(autoSection);
+
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var on = new Button { Content = "测试：开启壁纸", MinWidth = 150 };
         var off = new Button { Content = "测试：关闭壁纸", MinWidth = 150 };
-        on.Click += (_, _) => { var ok = _service.StartTest(); _status.Text = ok ? "测试壁纸已开启；进入准备上课或上课状态时会自动关闭。" : "开启失败：请确认已成功生成校园壁纸。"; };
-        off.Click += (_, _) => { var ok = _service.StopTest(); _status.Text = ok ? "已关闭测试壁纸并恢复原壁纸。" : "未能恢复原壁纸；请检查日志与备份文件。"; };
+        on.Click += (_, _) => { var ok = _service.StartTest(); _status.Text = ok ? "测试壁纸已开启；进入 ClassIsland 准备上课或上课状态时会自动关闭。" : "开启失败：请先获取壁纸，并确认全局自动管理已启用且当前不处于准备上课/上课状态。"; };
+        off.Click += (_, _) => { var ok = _service.StopTest(); _status.Text = ok ? "已关闭测试壁纸并恢复原壁纸；下一个课程状态变化时恢复自动管理。" : "未能恢复原壁纸；请检查日志与备份文件。"; };
         actions.Children.Add(on); actions.Children.Add(off); root.Children.Add(actions);
 
         _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
