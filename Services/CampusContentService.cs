@@ -641,48 +641,47 @@ public sealed class CampusContentService
     private async Task<LicensedImage?> FindLicensedImageAsync(University school, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
         var schoolName = school.Name;
-        var officialImage = await FindOfficialSiteImageAsync(school, ct, excludedUrls);
-        if (officialImage is not null) return officialImage;
+        // Discover official-site, every configured custom source, and MonoRoll together.
+        // This avoids stopping at the first source category and allows the image bytes to
+        // be downloaded/decoded concurrently before choosing the first usable candidate.
+        var officialTask = FindOfficialSiteImageAsync(school, ct, excludedUrls);
+        var customTask = _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
+        var monoTask = FindMonoRollImageAsync(schoolName, ct, excludedUrls);
+        await Task.WhenAll(officialTask, customTask, monoTask);
 
-        var custom = await _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
-        if (custom.Count > 0)
+        var candidates = new List<LicensedImage>();
+        if (officialTask.Result is { } officialImage) candidates.Add(officialImage);
+        candidates.AddRange(customTask.Result.Select(candidate => new LicensedImage(
+            candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License,
+            candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired)));
+        if (monoTask.Result is { } monoImage) candidates.Add(monoImage);
+
+        candidates = candidates.GroupBy(x => x.DownloadUrl, StringComparer.OrdinalIgnoreCase)
+            .Select(x => x.First()).ToList();
+        if (candidates.Count > 0)
         {
-            // Download and validate all candidates from all enabled custom sources concurrently.
-            // Keep source order when selecting the first usable image; successful extras remain cached
-            // for later refreshes, so one manual pull can populate a useful local image pool.
             var usable = new System.Collections.Concurrent.ConcurrentDictionary<int, LicensedImage>();
-            await Parallel.ForEachAsync(Enumerable.Range(0, custom.Count),
+            await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Count),
                 new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
                 async (index, token) =>
                 {
-                    var candidate = custom[index];
-                    var image = new LicensedImage(candidate.Title, candidate.DownloadUrl, candidate.SourcePage,
-                        candidate.License, candidate.LicenseUrl, candidate.Artist, candidate.Credit,
-                        candidate.AttributionRequired);
                     try
                     {
-                        await CacheImageAsync(image, token);
-                        usable[index] = image;
+                        await CacheImageAsync(candidates[index], token);
+                        usable[index] = candidates[index];
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
                     catch (Exception ex)
                     {
                         lock (LastSourceDiagnosticsLock)
-                            LastCustomImageDiagnostics.Add("图片候选下载/解码失败（" + candidate.Title + "）：" + DescribeException(ex));
+                            LastCustomImageDiagnostics.Add("图片候选下载/解码失败（" + candidates[index].Title + "）：" + DescribeException(ex));
                     }
                 });
 
             foreach (var item in usable.OrderBy(x => x.Key))
                 return item.Value;
-            LastOfficialSourceDiagnostic = "高校“" + schoolName + "”：自定义来源返回 " + custom.Count +
-                " 个候选，但并发下载/解码均失败；继续检查后续图库。";
+            LastOfficialSourceDiagnostic = $"高校“{schoolName}”：官网、自定义来源及 MonoRoll 共返回 {candidates.Count} 个候选，但并发下载/解码均失败；继续检查国际图库。";
         }
-
-        // MonoRoll is a mainland-oriented supplementary gallery. Only positively identified
-        // university-related titles pass; ambiguous and explicitly non-university items are discarded
-        // before any image bytes are downloaded or cached.
-        var monoRollImage = await FindMonoRollImageAsync(schoolName, ct, excludedUrls);
-        if (monoRollImage is not null) return monoRollImage;
 
         if (!_customSources.Settings.Data.EnableInternationalSources) return null;
 
