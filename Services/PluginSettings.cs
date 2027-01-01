@@ -23,7 +23,7 @@ public sealed class PluginSettings
         Data.Sources ??= new List<SourceDefinition>();
         if (Data.Sources.Count == 0)
         {
-            Data.Sources.Add(new SourceDefinition { Name = "Wikimedia Commons（内置）", Kind = "builtin", Endpoint = "https://commons.wikimedia.org/w/api.php", Enabled = true, IsBuiltIn = true, Order = 0 });
+            Data.Sources.Add(new SourceDefinition { Name = "Wikimedia Commons（可选）", Kind = "builtin", Endpoint = "https://commons.wikimedia.org/w/api.php", Enabled = false, IsBuiltIn = true, Order = 100 });
         }
     }
 
@@ -62,6 +62,7 @@ public sealed class SourceDefinition
     public string TitlePath { get; set; } = "title";
     public string LicensePath { get; set; } = "license";
     public string ArtistPath { get; set; } = "author";
+    public string LicenseUrlPath { get; set; } = "licenseUrl";
     public string SourcePagePath { get; set; } = "url";
     // Custom sources are strict by default: a recognized open license is mandatory.
     public bool TrustUserAuthorizedContent { get; set; }
