@@ -57,7 +57,8 @@ internal sealed class ProvincialAdmissionsCatalogService
         try
         {
             sources = JsonSerializer.Deserialize<List<ProvinceSource>>(
-                await File.ReadAllTextAsync(indexPath, cancellationToken)) ?? new();
+                await File.ReadAllTextAsync(indexPath, cancellationToken),
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? new();
         }
         catch { return cached; }
 
