@@ -1,0 +1,180 @@
+using System.Net.Http;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace ClassIsland.UniversityWallpaper.Services;
+
+/// <summary>从 Wikidata 获取中国大陆高校基本信息，从 Wikimedia Commons 获取有明确开放许可的校园照片。</summary>
+public sealed class CampusContentService
+{
+    private static readonly HttpClient Http = CreateClient();
+    private static HttpClient CreateClient()
+    {
+        var client = new HttpClient { Timeout = TimeSpan.FromSeconds(35) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ClassIsland-UniversityWallpaper/0.2 (https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-)");
+        return client;
+    }
+
+    private readonly string _configFolder;
+    private readonly string _wallpapersFolder;
+    private readonly string _cacheFolder;
+    private readonly string _historyFile;
+    private readonly Random _random = new();
+
+    public CampusContentService(string configFolder)
+    {
+        _configFolder = configFolder;
+        _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
+        _cacheFolder = Path.Combine(configFolder, "Cache");
+        _historyFile = Path.Combine(configFolder, "history.json");
+        Directory.CreateDirectory(_wallpapersFolder);
+        Directory.CreateDirectory(_cacheFolder);
+    }
+
+    public async Task<string?> RefreshAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            var schools = await GetUniversitiesAsync(cancellationToken);
+            if (schools.Count == 0) return null;
+            var history = LoadHistory();
+            var candidates = schools.Where(x => !history.Contains(x.Id)).ToList();
+            if (candidates.Count == 0) { history.Clear(); candidates = schools; }
+            // Shuffle candidates so consecutive refreshes do not always show the same institution.
+            candidates = candidates.OrderBy(_ => _random.Next()).ToList();
+
+            foreach (var school in candidates.Take(40))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var image = await FindLicensedImageAsync(school.Name, cancellationToken);
+                if (image is null) continue;
+                var imagePath = await CacheImageAsync(image, cancellationToken);
+                var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}.jpg");
+                ComposeWallpaper(imagePath, output, school, image);
+                history.Add(school.Id);
+                SaveHistory(history);
+                File.WriteAllText(Path.ChangeExtension(output, ".source.json"),
+                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, image.Title, image.SourceUrl, image.License, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
+                    new JsonSerializerOptions { WriteIndented = true }));
+                return output;
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { /* Offline and transient errors fall back to the existing wallpaper cache. */ }
+        return null;
+    }
+
+    private async Task<List<University>> GetUniversitiesAsync(CancellationToken ct)
+    {
+        var query = "SELECT ?school ?schoolLabel ?cityLabel WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* wd:Q3918. OPTIONAL { ?school wdt:P131 ?city. } SERVICE wikibase:label { bd:serviceParam wikibase:language \"zh,en\". } } LIMIT 500";
+        var url = "https://query.wikidata.org/sparql?format=json&query=" + Uri.EscapeDataString(query);
+        using var response = await Http.GetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        var list = new List<University>();
+        foreach (var row in doc.RootElement.GetProperty("results").GetProperty("bindings").EnumerateArray())
+        {
+            var idUrl = row.GetProperty("school").GetProperty("value").GetString() ?? "";
+            var id = idUrl.Split('/').LastOrDefault() ?? "";
+            var name = row.GetProperty("schoolLabel").GetProperty("value").GetString() ?? "";
+            var city = row.TryGetProperty("cityLabel", out var c) ? c.GetProperty("value").GetString() : null;
+            if (id.Length > 0 && name.Length > 1 && !name.StartsWith("Q", StringComparison.Ordinal))
+                list.Add(new University(id, name, city ?? "中国大陆", "来自 Wikidata 的高校实体条目", idUrl));
+        }
+        return list.DistinctBy(x => x.Id).ToList();
+    }
+
+    private async Task<LicensedImage?> FindLicensedImageAsync(string schoolName, CancellationToken ct)
+    {
+        var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
+        var url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" + search +
+                  "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=2400&format=json";
+        using var response = await Http.GetAsync(url, ct);
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        if (!doc.RootElement.TryGetProperty("query", out var query) || !query.TryGetProperty("pages", out var pages)) return null;
+        foreach (var page in pages.EnumerateObject())
+        {
+            if (!page.Value.TryGetProperty("imageinfo", out var infos) || infos.GetArrayLength() == 0) continue;
+            var info = infos[0];
+            if (!info.TryGetProperty("extmetadata", out var meta)) continue;
+            string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
+            var license = Get("LicenseShortName");
+            if (!(license.Contains("CC BY", StringComparison.OrdinalIgnoreCase) ||
+                  license.Contains("CC0", StringComparison.OrdinalIgnoreCase) ||
+                  license.Contains("Public domain", StringComparison.OrdinalIgnoreCase) ||
+                  license.Contains("公有领域", StringComparison.OrdinalIgnoreCase))) continue;
+            var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() :
+                info.GetProperty("url").GetString();
+            if (string.IsNullOrWhiteSpace(imageUrl)) continue;
+            return new LicensedImage(page.Value.GetProperty("title").GetString() ?? "Wikimedia Commons image",
+                imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
+                license, Get("Artist"), Get("Credit"), Get("AttributionRequired"));
+        }
+        return null;
+    }
+
+    private async Task<string> CacheImageAsync(LicensedImage image, CancellationToken ct)
+    {
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image.SourceUrl))).ToLowerInvariant();
+        var path = Path.Combine(_cacheFolder, key + ".jpg");
+        if (!File.Exists(path))
+        {
+            using var response = await Http.GetAsync(image.SourceUrl, ct);
+            response.EnsureSuccessStatusCode();
+            await using var stream = File.Create(path);
+            await response.Content.CopyToAsync(stream, ct);
+        }
+        return path;
+    }
+
+    private static void ComposeWallpaper(string imagePath, string outputPath, University school, LicensedImage image)
+    {
+        var bitmap = new BitmapImage();
+        bitmap.BeginInit(); bitmap.UriSource = new Uri(imagePath); bitmap.CacheOption = BitmapCacheOption.OnLoad; bitmap.EndInit(); bitmap.Freeze();
+        const int width = 1920, height = 1080;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, width, height));
+            var scale = Math.Max((double)width / bitmap.PixelWidth, (double)height / bitmap.PixelHeight);
+            var w = bitmap.PixelWidth * scale; var h = bitmap.PixelHeight * scale;
+            dc.DrawImage(bitmap, new Rect((width - w) / 2, (height - h) / 2, w, h));
+            dc.DrawRectangle(new LinearGradientBrush(Color.FromArgb(225, 0, 0, 0), Color.FromArgb(0, 0, 0, 0), 90), null, new Rect(0, 0, width, height));
+            dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(205, 8, 15, 28)), null, new Rect(72, 660, 1120, 340));
+            DrawText(dc, school.Name, 58, Brushes.White, new Rect(112, 710, 1020, 100), true);
+            DrawText(dc, school.Location, 29, Brushes.White, new Rect(116, 820, 1000, 55), false);
+            DrawText(dc, school.Description, 23, Brushes.White, new Rect(116, 885, 1000, 70), false);
+            DrawText(dc, $"图片：{image.Title}  ·  许可：{image.License}  ·  来源：Wikimedia Commons", 15, Brushes.White, new Rect(72, 1030, 1770, 30), false);
+        }
+        var render = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        render.Render(visual);
+        var encoder = new JpegBitmapEncoder { QualityLevel = 92 }; encoder.Frames.Add(BitmapFrame.Create(render));
+        using var file = File.Create(outputPath); encoder.Save(file);
+    }
+
+    private static void DrawText(DrawingContext dc, string text, double size, Brush brush, Rect bounds, bool bold)
+    {
+        var formatted = new FormattedText(text, System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+            FlowDirection.LeftToRight, new Typeface(new FontFamily("Microsoft YaHei"), FontStyles.Normal,
+                bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal), size, brush, 1.0);
+        formatted.MaxTextWidth = bounds.Width; formatted.MaxTextHeight = bounds.Height; formatted.Trimming = TextTrimming.CharacterEllipsis;
+        dc.DrawText(formatted, new Point(bounds.X, bounds.Y));
+    }
+
+    private HashSet<string> LoadHistory()
+    {
+        try { return File.Exists(_historyFile) ? JsonSerializer.Deserialize<HashSet<string>>(File.ReadAllText(_historyFile)) ?? new() : new(); }
+        catch { return new(); }
+    }
+    private void SaveHistory(HashSet<string> history) => File.WriteAllText(_historyFile, JsonSerializer.Serialize(history));
+    private static string SafeName(string value) => string.Concat(value.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
+    private static string StripHtml(string value) => System.Text.RegularExpressions.Regex.Replace(value, "<.*?>", "").Trim();
+    private sealed record University(string Id, string Name, string Location, string Description, string Source);
+    private sealed record LicensedImage(string Title, string SourceUrl, string SourceUrlPage, string License, string Artist, string Credit, string AttributionRequired)
+    {
+        public string SourceUrl => SourceUrlPage;
+    }
+}
