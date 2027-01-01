@@ -60,6 +60,36 @@ public sealed class SettingsPage : SettingsPageBase
         };
         root.Children.Add(internationalSwitch);
 
+        var personalOfficialSwitch = new ToggleSwitch
+        {
+            Content = "启用高校官网 / 省级招考平台图片（仅本机个人非商业使用）",
+            IsChecked = _settings.Data.EnablePersonalUseOfficialImages
+        };
+        personalOfficialSwitch.IsCheckedChanged += (_, _) =>
+        {
+            _settings.Data.EnablePersonalUseOfficialImages = personalOfficialSwitch.IsChecked ?? false;
+            _settings.Save();
+            _status.Text = _settings.Data.EnablePersonalUseOfficialImages
+                ? "已允许从公开的高校官网及省级招考平台提取校园图片；仅保存在本机作为个人壁纸，不会上传或再分发。仍会跳过页面明确禁止下载/转载的内容，并保留来源记录。"
+                : "高校官网及省级招考平台图片来源已关闭。";
+        };
+        root.Children.Add(personalOfficialSwitch);
+
+        var admissionsSwitch = new ToggleSwitch
+        {
+            Content = "启用省级教育考试院 / 招生考试院目录发现（31 个省级来源）",
+            IsChecked = _settings.Data.EnableProvincialAdmissionsSources
+        };
+        admissionsSwitch.IsCheckedChanged += (_, _) =>
+        {
+            _settings.Data.EnableProvincialAdmissionsSources = admissionsSwitch.IsChecked ?? false;
+            _settings.Save();
+            _status.Text = _settings.Data.EnableProvincialAdmissionsSources
+                ? "已启用省级招考机构目录发现；将分批扫描，网络失败时保留缓存。"
+                : "已关闭省级招考机构目录发现；现有缓存高校目录仍保留。";
+        };
+        root.Children.Add(admissionsSwitch);
+
         root.Children.Add(new TextBlock { Text = "高校分类显示", FontSize = 18, FontWeight = FontWeight.SemiBold });
         root.Children.Add(new TextBlock
         {
@@ -147,7 +177,7 @@ public sealed class SettingsPage : SettingsPageBase
         root.Children.Add(new TextBlock { Text = "图片来源管理", FontSize = 18, FontWeight = FontWeight.SemiBold });
         root.Children.Add(new TextBlock
         {
-            Text = "自定义来源按列表顺序依次尝试；单个来源失败会自动跳过。网页模式只接受图片元素自身的 data-license 与 data-author/data-artist 元数据，不把网页级许可声明套用到所有图片；RSS/Atom 读取媒体附件，JSON API 可配置图片、标题、许可、许可链接、作者和来源页面字段。图片必须提供可识别的 CC BY、CC BY-SA、CC0 或公有领域许可。国际来源默认关闭，可在上方单独启用。",
+            Text = "自定义来源按列表顺序依次尝试；单个来源失败会自动跳过。网页模式只接受图片元素自身的 data-license 与 data-author/data-artist 元数据，不把网页级许可声明套用到所有图片；RSS/Atom 读取媒体附件，JSON API 可配置图片、标题、许可、许可链接、作者和来源页面字段。自定义第三方来源仍必须提供可识别的 CC BY、CC BY-SA、CC0 或公有领域许可；另有独立的高校官网/省级招考平台本机个人使用来源开关。官方来源仅用于本机非商业壁纸，不上传、不再分发，页面明确禁止下载/转载时跳过，并保存来源页面与署名说明。国际来源默认关闭，可在上方单独启用。",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
 
