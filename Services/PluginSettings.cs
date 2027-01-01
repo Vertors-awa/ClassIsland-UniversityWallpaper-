@@ -43,6 +43,8 @@ public sealed class PluginSettingsData
     public bool AutomaticWallpaperEnabled { get; set; } = true;
     public int RefreshIntervalHours { get; set; } = 24;
     public DateTime? LastContentRefreshUtc { get; set; }
+    // Automatic resource refresh is enabled only after the user completes the first manual pull.
+    public bool InitialResourcePullCompleted { get; set; } = false;
     public string PreferredLanguage { get; set; } = "zh";
     // Disabled by default so a mainland-first install never waits on international endpoints.
     public bool EnableInternationalSources { get; set; } = false;
