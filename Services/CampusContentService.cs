@@ -77,7 +77,9 @@ public sealed class CampusContentService
         var list = new List<University>();
         try { if (File.Exists(bundledPath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(bundledPath, ct)) ?? new()); } catch { }
         try { if (File.Exists(cachePath)) list.AddRange(JsonSerializer.Deserialize<List<University>>(await File.ReadAllTextAsync(cachePath, ct)) ?? new()); } catch { }
-        // Wikidata is an optional enrichment source, never a first-run prerequisite.
+        // Wikidata is opt-in; default mainland-first startup makes no international directory request.
+        if (_customSources.Settings.Data.EnableInternationalSources)
+        {
         try
         {
         var query = "SELECT ?school ?schoolLabel ?cityLabel ?description WHERE { ?school wdt:P17 wd:Q148; wdt:P31/wdt:P279* ?institutionType. VALUES ?institutionType { wd:Q3918 wd:Q38723 }. OPTIONAL { ?school wdt:P131 ?city. } OPTIONAL { ?school schema:description ?description. FILTER(LANG(?description) = 'zh') } SERVICE wikibase:label { bd:serviceParam wikibase:language 'zh,en'. } } LIMIT 3000";
@@ -100,6 +102,7 @@ public sealed class CampusContentService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch { /* International service unavailable: keep bundled and cached data. */ }
+        }
         var merged = list.Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name))
             .GroupBy(x => x.Id, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
         if (merged.Count > 0) try { await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(merged), ct); } catch { }
