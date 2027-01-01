@@ -18,7 +18,8 @@ public sealed class Plugin : PluginBase
         Directory.CreateDirectory(Path.Combine(PluginConfigFolder, "Cache"));
         services.AddSingleton(new PluginOptions(PluginConfigFolder));
         services.AddSingleton(provider => new PluginSettings(PluginConfigFolder));
-        services.AddSingleton(provider => new CampusContentService(PluginConfigFolder));
+        services.AddSingleton<CustomImageSourceService>();
+        services.AddSingleton(provider => new CampusContentService(PluginConfigFolder, provider.GetRequiredService<CustomImageSourceService>()));
         services.AddSingleton<LessonWallpaperService>();
         services.AddHostedService(provider => provider.GetRequiredService<LessonWallpaperService>());
         services.AddSettingsPage<SettingsPage>();
