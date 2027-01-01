@@ -487,6 +487,14 @@ public sealed class CampusContentService
                     var bytes = await SafeHttp.GetBytesAsync(pageUri.ToString(), 2_000_000, timeout.Token, requireImage: false);
                     html = DecodeOfficialPage(bytes);
                     OfficialPageCache[pageUri.ToString()] = (html, DateTime.UtcNow.AddHours(1));
+                    if (OfficialPageCache.Count > 128)
+                    {
+                        foreach (var entry in OfficialPageCache.Where(item => item.Value.ExpiresUtc <= DateTime.UtcNow)
+                                     .Select(item => item.Key).ToArray())
+                            OfficialPageCache.TryRemove(entry, out _);
+                        if (OfficialPageCache.Count > 128)
+                            OfficialPageCache.Clear();
+                    }
                 }
                 if (Regex.IsMatch(html, "禁止下载|不得下载|禁止转载|未经许可不得转载|未经授权不得使用",
                     RegexOptions.IgnoreCase))
