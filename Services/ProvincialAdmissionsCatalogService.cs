@@ -7,9 +7,6 @@ using System.Text.RegularExpressions;
 
 namespace ClassIsland.UniversityWallpaper.Services;
 
-
-namespace ClassIsland.UniversityWallpaper.Services;
-
 /// <summary>
 /// Incrementally discovers university profile links from the 31 official provincial
 /// education examination authorities. This is a directory-discovery source only:
