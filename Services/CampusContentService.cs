@@ -103,8 +103,13 @@ public sealed class CampusContentService
             if (!info.TryGetProperty("extmetadata", out var meta)) continue;
             string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
             var license = Get("LicenseShortName");
-            if (!(license.Contains("CC BY", StringComparison.OrdinalIgnoreCase) ||
-                  license.Contains("CC0", StringComparison.OrdinalIgnoreCase) ||
+            if (!(license.StartsWith("CC BY 2.0", StringComparison.OrdinalIgnoreCase) ||
+                  license.StartsWith("CC BY 3.0", StringComparison.OrdinalIgnoreCase) ||
+                  license.StartsWith("CC BY 4.0", StringComparison.OrdinalIgnoreCase) ||
+                  license.StartsWith("CC BY-SA 2.0", StringComparison.OrdinalIgnoreCase) ||
+                  license.StartsWith("CC BY-SA 3.0", StringComparison.OrdinalIgnoreCase) ||
+                  license.StartsWith("CC BY-SA 4.0", StringComparison.OrdinalIgnoreCase) ||
+                  license.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) ||
                   license.Contains("Public domain", StringComparison.OrdinalIgnoreCase) ||
                   license.Contains("公有领域", StringComparison.OrdinalIgnoreCase))) continue;
             var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() :
@@ -123,7 +128,7 @@ public sealed class CampusContentService
         var path = Path.Combine(_cacheFolder, key + ".jpg");
         if (!File.Exists(path))
         {
-            using var response = await Http.GetAsync(image.SourceUrl, ct);
+            using var response = await Http.GetAsync(image.DownloadUrl, ct);
             response.EnsureSuccessStatusCode();
             await using var stream = File.Create(path);
             await response.Content.CopyToAsync(stream, ct);
@@ -148,7 +153,7 @@ public sealed class CampusContentService
             DrawText(dc, school.Name, 58, Brushes.White, new Rect(112, 710, 1020, 100), true);
             DrawText(dc, school.Location, 29, Brushes.White, new Rect(116, 820, 1000, 55), false);
             DrawText(dc, school.Description, 23, Brushes.White, new Rect(116, 885, 1000, 70), false);
-            DrawText(dc, $"图片：{image.Title}  ·  许可：{image.License}  ·  来源：Wikimedia Commons", 15, Brushes.White, new Rect(72, 1030, 1770, 30), false);
+            DrawText(dc, $"图片：{image.Title}  ·  作者：{image.Artist}  ·  许可：{image.License}  ·  来源：{image.SourcePage}", 13, Brushes.White, new Rect(72, 1030, 1770, 30), false);
         }
         var render = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         render.Render(visual);
