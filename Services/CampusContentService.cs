@@ -171,9 +171,23 @@ public sealed class CampusContentService
         if (File.Exists(_activeManifestFile))
         {
             using var current = JsonDocument.Parse(File.ReadAllText(_activeManifestFile));
-            if (current.RootElement.TryGetProperty("ActiveFileName", out var active) &&
-                active.ValueKind == JsonValueKind.String)
-                previousFileName = active.GetString();
+            foreach (var propertyName in new[] { "ActiveFileName", "PreviousFileName" })
+            {
+                if (!current.RootElement.TryGetProperty(propertyName, out var value) ||
+                    value.ValueKind != JsonValueKind.String)
+                    continue;
+                var candidate = value.GetString();
+                if (string.IsNullOrWhiteSpace(candidate) ||
+                    !string.Equals(candidate, Path.GetFileName(candidate), StringComparison.Ordinal))
+                    continue;
+                var candidatePath = Path.Combine(_wallpapersFolder, candidate);
+                if (File.Exists(candidatePath) && new FileInfo(candidatePath).Length > 0 &&
+                    File.Exists(Path.ChangeExtension(candidatePath, ".source.json")))
+                {
+                    previousFileName = candidate;
+                    break;
+                }
+            }
         }
         else
         {
