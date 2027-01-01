@@ -13,17 +13,20 @@ namespace ClassIsland.UniversityWallpaper.Views;
 public sealed class SettingsPage : SettingsPageBase
 {
     private readonly LessonWallpaperService _service;
+    private readonly PluginSettings _settings;
     private readonly TextBlock _status;
     private readonly ToggleSwitch _automaticSwitch;
+    private readonly StackPanel _sourceList;
 
-    public SettingsPage(LessonWallpaperService service)
+    public SettingsPage(LessonWallpaperService service, PluginSettings settings)
     {
         _service = service;
+        _settings = settings;
         var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900 };
         root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
         root.Children.Add(new TextBlock
         {
-            Text = "课间自动展示高校校园照片；准备上课时按 ClassIsland 当前生效的提醒配置恢复原壁纸。在线内容来自 Wikidata 与 Wikimedia Commons，仅采用可识别的开放许可图片。",
+            Text = "课间自动展示高校校园照片；准备上课时按 ClassIsland 当前生效的提醒配置恢复原壁纸。内置 Wikimedia Commons，并支持自定义网页、RSS/Atom 和 JSON API 来源。",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
 
@@ -45,36 +48,93 @@ public sealed class SettingsPage : SettingsPageBase
         on.Click += (_, _) =>
         {
             var ok = _service.StartTest();
-            _status.Text = ok
-                ? "测试壁纸已开启或正在获取；进入 ClassIsland 准备上课或上课状态时会自动关闭。"
-                : "开启失败：请确认全局自动管理已启用且当前不处于准备上课/上课状态。";
+            _status.Text = ok ? "测试壁纸已开启或正在获取；进入准备上课或上课状态时会自动关闭。" : "开启失败：请确认全局自动管理已启用且当前不处于准备上课/上课状态。";
         };
         off.Click += (_, _) =>
         {
             var ok = _service.StopTest();
-            _status.Text = ok
-                ? "已关闭测试壁纸并恢复原壁纸；下一个课程状态变化时恢复自动管理。"
-                : "未能恢复原壁纸；请检查日志与备份文件。";
+            _status.Text = ok ? "已关闭测试壁纸并恢复原壁纸；下一个课程状态变化时恢复自动管理。" : "未能恢复原壁纸；请检查日志与备份文件。";
         };
-        actions.Children.Add(on);
-        actions.Children.Add(off);
-        root.Children.Add(actions);
-
-        _status = new TextBlock
-        {
-            Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。",
-            TextWrapping = TextWrapping.Wrap, Opacity = 0.8
-        };
+        actions.Children.Add(on); actions.Children.Add(off); root.Children.Add(actions);
+        _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         root.Children.Add(_status);
 
-        var refresh = new Button { Content = "立即获取并生成校园壁纸", HorizontalAlignment = HorizontalAlignment.Left };
-        refresh.Click += async (_, _) =>
+        root.Children.Add(new TextBlock { Text = "图片来源管理", FontSize = 18, FontWeight = FontWeight.SemiBold });
+        root.Children.Add(new TextBlock
         {
-            _status.Text = await _service.RefreshContentAsync()
-                ? "已生成新校园壁纸。"
-                : "获取失败或离线；将继续使用本地缓存。";
+            Text = "自定义来源按列表顺序依次尝试；单个来源失败会自动跳过。网页自动识别 OpenGraph 图片，RSS/Atom 读取媒体附件，JSON API 可配置字段路径。图片必须提供可识别的 CC BY、CC BY-SA、CC0 或公有领域许可；无许可元数据的普通网页图片不会自动采用。内置 Wikimedia Commons 在自定义来源之后作为回退来源。",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.72
+        });
+
+        var addGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,120,Auto"), RowDefinitions = new RowDefinitions("Auto,Auto") , ColumnSpacing = 8, RowSpacing = 8 };
+        var name = new TextBox { Watermark = "来源名称" };
+        var endpoint = new TextBox { Watermark = "https://…（可使用 {query} 占位符）" };
+        var kind = new ComboBox { ItemsSource = new[] { "website", "feed", "json" }, SelectedIndex = 0 };
+        var add = new Button { Content = "添加来源" };
+        Grid.SetColumn(name, 0); Grid.SetColumn(endpoint, 1); Grid.SetColumn(kind, 2); Grid.SetColumn(add, 3);
+        addGrid.Children.Add(name); addGrid.Children.Add(endpoint); addGrid.Children.Add(kind); addGrid.Children.Add(add);
+        var mapping = new TextBox { Watermark = "JSON 字段路径：图片=image；标题=title；许可=license；作者=author；页面=url", Text = "image|title|license|author|url" };
+        Grid.SetRow(mapping, 1); Grid.SetColumnSpan(mapping, 4); addGrid.Children.Add(mapping);
+        root.Children.Add(addGrid);
+
+        _sourceList = new StackPanel { Spacing = 8 };
+        root.Children.Add(_sourceList);
+        add.Click += (_, _) =>
+        {
+            if (!Uri.TryCreate(endpoint.Text?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https") || string.IsNullOrWhiteSpace(name.Text))
+            {
+                _status.Text = "请填写来源名称和有效的 HTTP/HTTPS 地址。";
+                return;
+            }
+            var fields = (mapping.Text ?? "image|title|license|author|url").Split('|');
+            var source = new SourceDefinition
+            {
+                Name = name.Text.Trim(), Endpoint = endpoint.Text.Trim(), Kind = kind.SelectedItem?.ToString() ?? "website",
+                Order = _settings.Data.Sources.Count, Enabled = true,
+                ImageUrlPath = fields.ElementAtOrDefault(0) ?? "image", TitlePath = fields.ElementAtOrDefault(1) ?? "title",
+                LicensePath = fields.ElementAtOrDefault(2) ?? "license", ArtistPath = fields.ElementAtOrDefault(3) ?? "author",
+                SourcePagePath = fields.ElementAtOrDefault(4) ?? "url"
+            };
+            _settings.Data.Sources.Add(source); _settings.Save(); RenderSources();
+            name.Text = ""; endpoint.Text = ""; _status.Text = "来源已添加并保存。";
         };
+        RenderSources();
+
+        var refresh = new Button { Content = "立即获取并生成校园壁纸", HorizontalAlignment = HorizontalAlignment.Left };
+        refresh.Click += async (_, _) => { _status.Text = await _service.RefreshContentAsync() ? "已生成新校园壁纸。" : "获取失败或离线；将继续使用本地缓存。"; };
         root.Children.Add(refresh);
         Content = new ScrollViewer { Content = root };
+    }
+
+    private void RenderSources()
+    {
+        _sourceList.Children.Clear();
+        foreach (var source in _settings.Data.Sources.Where(x => !x.IsBuiltIn).OrderBy(x => x.Order).ToList())
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var enabled = new CheckBox { Content = source.Name + "（" + source.Kind + "）", IsChecked = source.Enabled, VerticalAlignment = VerticalAlignment.Center };
+            enabled.IsCheckedChanged += (_, _) => { source.Enabled = enabled.IsChecked ?? false; _settings.Save(); };
+            var up = new Button { Content = "上移" }; var down = new Button { Content = "下移" }; var remove = new Button { Content = "删除" };
+            up.Click += (_, _) => Move(source, -1); down.Click += (_, _) => Move(source, 1);
+            remove.Click += (_, _) => { _settings.Data.Sources.Remove(source); NormalizeOrder(); _settings.Save(); RenderSources(); };
+            row.Children.Add(enabled); row.Children.Add(up); row.Children.Add(down); row.Children.Add(remove);
+            _sourceList.Children.Add(row);
+        }
+    }
+
+    private void Move(SourceDefinition source, int delta)
+    {
+        var ordered = _settings.Data.Sources.Where(x => !x.IsBuiltIn).OrderBy(x => x.Order).ToList();
+        var index = ordered.IndexOf(source); var target = index + delta;
+        if (index < 0 || target < 0 || target >= ordered.Count) return;
+        (ordered[index], ordered[target]) = (ordered[target], ordered[index]);
+        for (var i = 0; i < ordered.Count; i++) ordered[i].Order = i;
+        _settings.Save(); RenderSources();
+    }
+
+    private void NormalizeOrder()
+    {
+        var ordered = _settings.Data.Sources.Where(x => !x.IsBuiltIn).OrderBy(x => x.Order).ToList();
+        for (var i = 0; i < ordered.Count; i++) ordered[i].Order = i;
     }
 }
