@@ -83,6 +83,8 @@ public sealed class PluginSettingsData
     public bool EnableInternationalSources { get; set; } = false;
     // Official provincial admissions portals are scanned incrementally for university profile links.
     public bool EnableProvincialAdmissionsSources { get; set; } = true;
+    // User-approved local-only use of public university/admissions-page images; never redistribute.
+    public bool EnablePersonalUseOfficialImages { get; set; } = true;
     // University categories are independently selectable; 985 takes precedence over 211.
     public bool Show985Universities { get; set; } = true;
     public bool Show211Universities { get; set; } = true;
