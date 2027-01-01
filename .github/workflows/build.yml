@@ -47,6 +47,7 @@ jobs:
           Copy-Item .\Data\universities.json (Join-Path $stage "Data\universities.json") -Force
           Copy-Item .\Data\provincial-admissions.json (Join-Path $stage "Data\provincial-admissions.json") -Force
           Copy-Item .\Data\key-universities.json (Join-Path $stage "Data\key-universities.json") -Force
+          Copy-Item .\Data\remote-config.json (Join-Path $stage "Data\remote-config.json") -Force
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $out "ClassIsland.UniversityWallpaper.cipx") -Force
       - name: Verify cipx package
         shell: pwsh
