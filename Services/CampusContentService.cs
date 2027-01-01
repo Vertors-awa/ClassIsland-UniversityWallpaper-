@@ -490,15 +490,21 @@ public sealed class CampusContentService
             // bundled list of provincial examination-authority homepages.
             if (!admissionsPage)
             {
-                if (!Uri.TryCreate(school.OfficialHomepage, UriKind.Absolute, out var officialUri))
+                if (Uri.TryCreate(school.OfficialHomepage, UriKind.Absolute, out var officialUri))
+                {
+                    static string NormalizeHost(string value) =>
+                        value.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? value[4..] : value;
+                    var host = NormalizeHost(pageUri.Host);
+                    var officialHost = NormalizeHost(officialUri.Host);
+                    if (!host.Equals(officialHost, StringComparison.OrdinalIgnoreCase) &&
+                        !host.EndsWith("." + officialHost, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+                else if (school.OfficialPages?.Contains(address, StringComparer.OrdinalIgnoreCase) != true)
+                {
+                    // Without a homepage, trust only the exact manually verified gallery URL.
                     continue;
-                static string NormalizeHost(string value) =>
-                    value.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? value[4..] : value;
-                var host = NormalizeHost(pageUri.Host);
-                var officialHost = NormalizeHost(officialUri.Host);
-                if (!host.Equals(officialHost, StringComparison.OrdinalIgnoreCase) &&
-                    !host.EndsWith("." + officialHost, StringComparison.OrdinalIgnoreCase))
-                    continue;
+                }
             }
             else if (!school.Id.StartsWith("prov-", StringComparison.OrdinalIgnoreCase))
             {
@@ -607,7 +613,9 @@ public sealed class CampusContentService
                         string.IsNullOrWhiteSpace(candidate.Title) ? school.Name + " 校园图片" : candidate.Title,
                         candidate.Url, pageUri.ToString(), license, "", artist, credit, "true"));
                 }
-                reportOfficialSourceDiagnostic(school.Name, pageUri, $"页面已检查，未发现符合校园相关性筛选的图片（页面标题：{pageTitle}）。");
+                reportOfficialSourceDiagnostic(school.Name, pageUri, imageCandidates.Count > 0
+                    ? $"页面已检查，发现 {imageCandidates.Count} 个校园相关图片候选（页面标题：{pageTitle}）。"
+                    : $"页面已检查，未发现符合校园相关性筛选的图片（页面标题：{pageTitle}）。");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
