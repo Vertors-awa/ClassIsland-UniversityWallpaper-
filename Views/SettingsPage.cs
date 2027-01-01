@@ -14,14 +14,16 @@ public sealed class SettingsPage : SettingsPageBase
 {
     private readonly LessonWallpaperService _service;
     private readonly PluginSettings _settings;
+    private readonly RemoteConfigurationService _remoteConfiguration;
     private readonly TextBlock _status;
     private readonly ToggleSwitch _automaticSwitch;
     private readonly StackPanel _sourceList;
 
-    public SettingsPage(LessonWallpaperService service, PluginSettings settings)
+    public SettingsPage(LessonWallpaperService service, PluginSettings settings, RemoteConfigurationService remoteConfiguration)
     {
         _service = service;
         _settings = settings;
+        _remoteConfiguration = remoteConfiguration;
         _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900 };
         root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
@@ -73,6 +75,55 @@ public sealed class SettingsPage : SettingsPageBase
         root.Children.Add(show985);
         root.Children.Add(show211);
         root.Children.Add(showOther);
+
+        root.Children.Add(new TextBlock { Text = "GitHub 远程配置", FontSize = 18, FontWeight = FontWeight.SemiBold });
+        root.Children.Add(new TextBlock
+        {
+            Text = "从本插件 GitHub 仓库拉取高校目录、远程图片来源及其优先级、附加图片标题拒绝规则。配置通过校验后自动热更新；远程配置不能修改本地功能开关、个人设置或凭据。关闭后停止应用远程配置，继续使用本地配置和最后生成的壁纸。",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.72
+        });
+        var remoteSwitch = new ToggleSwitch
+        {
+            Content = "启用 GitHub 远程配置（可随时关闭）",
+            IsChecked = _remoteConfiguration.IsEnabled
+        };
+        var remoteStatus = new TextBlock
+        {
+            Text = _remoteConfiguration.Status + $"\n当前配置：{_remoteConfiguration.ActiveVersion}（修订号 {_remoteConfiguration.ActiveRevision}）",
+            TextWrapping = TextWrapping.Wrap, Opacity = 0.8
+        };
+        remoteSwitch.IsCheckedChanged += async (_, _) =>
+        {
+            _settings.Data.RemoteConfigurationEnabled = remoteSwitch.IsChecked ?? false;
+            _settings.Save();
+            if (!_settings.Data.RemoteConfigurationEnabled)
+            {
+                remoteStatus.Text = "远程配置已关闭；本地设置、高校目录和图片来源继续可用。";
+                return;
+            }
+            remoteStatus.Text = "正在检查 GitHub 远程配置…";
+            remoteStatus.Text = await _remoteConfiguration.CheckNowAsync();
+            remoteStatus.Text += $"\n当前配置：{_remoteConfiguration.ActiveVersion}（修订号 {_remoteConfiguration.ActiveRevision}）";
+        };
+        var checkRemote = new Button { Content = "立即检查并热更新", HorizontalAlignment = HorizontalAlignment.Left };
+        checkRemote.Click += async (_, _) =>
+        {
+            if (!_remoteConfiguration.IsEnabled)
+            {
+                remoteStatus.Text = "远程配置已关闭。请先启用远程配置，再执行检查。";
+                return;
+            }
+            checkRemote.IsEnabled = false;
+            try
+            {
+                remoteStatus.Text = await _remoteConfiguration.CheckNowAsync();
+                remoteStatus.Text += $"\n当前配置：{_remoteConfiguration.ActiveVersion}（修订号 {_remoteConfiguration.ActiveRevision}）";
+            }
+            finally { checkRemote.IsEnabled = true; }
+        };
+        root.Children.Add(remoteSwitch);
+        root.Children.Add(checkRemote);
+        root.Children.Add(remoteStatus);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         var on = new Button { Content = "测试：开启壁纸", MinWidth = 150 };
