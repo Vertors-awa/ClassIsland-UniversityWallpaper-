@@ -14,8 +14,12 @@ namespace ClassIsland.UniversityWallpaper.Services;
 public sealed class RemoteConfigurationService : BackgroundService
 {
     private const int SupportedSchemaVersion = 1;
-    private const string RemoteConfigurationUrl =
-        "https://raw.githubusercontent.com/Vertors-awa/ClassIsland-UniversityWallpaper-/main/Data/remote-config.json";
+    private static readonly (string Url, string? Accept)[] RemoteConfigurationSources =
+    {
+        ("https://api.github.com/repos/Vertors-awa/ClassIsland-UniversityWallpaper-/contents/Data/remote-config.json?ref=main", "application/vnd.github.raw+json"),
+        ("https://cdn.jsdelivr.net/gh/Vertors-awa/ClassIsland-UniversityWallpaper-@main/Data/remote-config.json", null),
+        ("https://raw.githubusercontent.com/Vertors-awa/ClassIsland-UniversityWallpaper-/main/Data/remote-config.json", null)
+    };
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -23,6 +27,7 @@ public sealed class RemoteConfigurationService : BackgroundService
     };
 
     private readonly PluginSettings _settings;
+    private readonly WallpaperTransitionService _wallpaperTransitions;
     private readonly string _cachePath;
     private readonly ILogger<RemoteConfigurationService> _logger;
     private readonly SemaphoreSlim _updateLock = new(1, 1);
@@ -34,9 +39,11 @@ public sealed class RemoteConfigurationService : BackgroundService
     public RemoteConfigurationService(
         PluginSettings settings,
         PluginOptions options,
+        WallpaperTransitionService wallpaperTransitions,
         ILogger<RemoteConfigurationService> logger)
     {
         _settings = settings;
+        _wallpaperTransitions = wallpaperTransitions;
         _logger = logger;
         _cachePath = Path.Combine(options.ConfigFolder, "remote-config.json");
         LoadLastKnownGood();
@@ -59,13 +66,19 @@ public sealed class RemoteConfigurationService : BackgroundService
         await _updateLock.WaitAsync(cancellationToken);
         try
         {
-            var bytes = await SafeHttp.GetBytesAsync(RemoteConfigurationUrl, 1_000_000, cancellationToken, requireImage: false);
+            var bytes = await FetchRemoteConfigurationAsync(cancellationToken);
             var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
             var incoming = JsonSerializer.Deserialize<RemoteConfiguration>(bytes, JsonOptions)
                 ?? throw new InvalidDataException("远程配置为空。");
             Validate(incoming);
 
-            if (!IsEnabled) return _status = "远程配置已关闭；本次下载结果未应用。";
+            if (!IsEnabled)
+                return _status = "远程配置已关闭；本次下载结果未应用。";
+
+            // Start the model check as soon as its descriptor is known. Configuration
+            // validation/cache work continues while the model is fetched in parallel.
+            var modelUpdateTask = _wallpaperTransitions.UpdateModelAsync(incoming.Model, cancellationToken);
+            var configurationMessage = "";
 
             if (incoming.Revision < _current.Revision)
                 throw new InvalidDataException($"远程配置版本倒退（{incoming.Revision} < {_current.Revision}），已拒绝应用。");
@@ -74,22 +87,26 @@ public sealed class RemoteConfigurationService : BackgroundService
             {
                 if (!string.Equals(hash, _activeHash, StringComparison.Ordinal))
                     throw new InvalidDataException("远程配置 revision 未递增但内容发生变化，已拒绝应用。");
-                _lastCheckedUtc = DateTime.UtcNow;
-                return _status = $"配置已是最新版本：{_current.ConfigVersion}（修订号 {_current.Revision}）。";
+                configurationMessage = $"配置已是最新版本：{_current.ConfigVersion}（修订号 {_current.Revision}）。";
+            }
+            else
+            {
+                var tempPath = _cachePath + ".tmp";
+                await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken);
+                if (File.Exists(_cachePath))
+                    File.Copy(_cachePath, _cachePath + ".bak", true);
+                File.Move(tempPath, _cachePath, true);
+
+                _current = incoming;
+                _activeHash = hash;
+                configurationMessage = $"远程配置已热更新：{incoming.ConfigVersion}（修订号 {incoming.Revision}，SHA-256 {hash[..12]}…）。";
+                _logger.LogInformation("远程配置已更新到 {Version}（revision {Revision}）。", incoming.ConfigVersion, incoming.Revision);
+                ConfigurationUpdated?.Invoke(this, EventArgs.Empty);
             }
 
-            var tempPath = _cachePath + ".tmp";
-            await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken);
-            if (File.Exists(_cachePath))
-                File.Copy(_cachePath, _cachePath + ".bak", true);
-            File.Move(tempPath, _cachePath, true);
-
-            _current = incoming;
-            _activeHash = hash;
+            var modelMessage = await modelUpdateTask.ConfigureAwait(false);
             _lastCheckedUtc = DateTime.UtcNow;
-            _status = $"远程配置已热更新：{incoming.ConfigVersion}（修订号 {incoming.Revision}，SHA-256 {hash[..12]}…）。";
-            _logger.LogInformation("远程配置已更新到 {Version}（revision {Revision}）。", incoming.ConfigVersion, incoming.Revision);
-            ConfigurationUpdated?.Invoke(this, EventArgs.Empty);
+            _status = configurationMessage + " " + modelMessage;
             return _status;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -107,6 +124,25 @@ public sealed class RemoteConfigurationService : BackgroundService
         {
             _updateLock.Release();
         }
+    }
+
+    private static async Task<byte[]> FetchRemoteConfigurationAsync(CancellationToken cancellationToken)
+    {
+        var failures = new List<string>();
+        foreach (var source in RemoteConfigurationSources)
+        {
+            try
+            {
+                return await SafeHttp.GetBytesAsync(source.Url, 1_000_000, cancellationToken,
+                    requireImage: false, accept: source.Accept);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                failures.Add($"{new Uri(source.Url).Host}: {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+        throw new AggregateException("所有远程配置下载入口均失败：" + string.Join(" | ", failures));
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -157,6 +193,14 @@ public sealed class RemoteConfigurationService : BackgroundService
         if (config.Universities.Count > 10000 || config.Sources.Count > 100 || config.AdditionalBlockedImageTitleKeywords.Count > 200)
             throw new InvalidDataException("远程配置条目数量超过安全上限。");
 
+        if (config.Model is not null &&
+            (string.IsNullOrWhiteSpace(config.Model.Version) || config.Model.Version.Length > 64 ||
+             string.IsNullOrWhiteSpace(config.Model.Sha256) || config.Model.Sha256.Length != 64 ||
+             config.Model.Sha256.Any(c => !Uri.IsHexDigit(c)) ||
+             config.Model.SizeBytes <= 0 || config.Model.SizeBytes > 20 * 1024 * 1024 ||
+             config.Model.SourceRevision is { Length: > 128 }))
+            throw new InvalidDataException("远程模型清单无效。");
+
         foreach (var school in config.Universities)
         {
             if (string.IsNullOrWhiteSpace(school.Id) || school.Id.Length > 128 ||
@@ -193,6 +237,15 @@ public sealed class RemoteConfiguration
     public List<RemoteUniversity> Universities { get; set; } = new();
     public List<SourceDefinition> Sources { get; set; } = new();
     public List<string> AdditionalBlockedImageTitleKeywords { get; set; } = new();
+    public ModelDescriptor? Model { get; set; }
+}
+
+public sealed class ModelDescriptor
+{
+    public string Version { get; set; } = "";
+    public string Sha256 { get; set; } = "";
+    public long SizeBytes { get; set; }
+    public string? SourceRevision { get; set; }
 }
 
 public sealed class RemoteUniversity
