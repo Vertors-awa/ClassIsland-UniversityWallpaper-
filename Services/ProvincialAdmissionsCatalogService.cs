@@ -91,18 +91,31 @@ internal sealed class ProvincialAdmissionsCatalogService
         });
         var discovered = (await Task.WhenAll(tasks)).SelectMany(items => items).ToList();
 
-        // University profile pages often publish a separate "official website" link.
-        // Resolve a small batch per refresh to avoid turning this directory scan into a crawler flood.
-        var enriched = new List<UniversityDirectoryEntry>();
-        foreach (var item in discovered.Take(12))
+        // CHSI's official university directory covers the national admissions-unit index.
+        // Rotate three 20-school pages per refresh; it is a directory, not an image-license source.
+        var chsiStatePath = Path.Combine(_cacheFolder, "chsi-scan-state.json");
+        var chsiStart = 0;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var profile = await ReadPageAsync(item.Source, cancellationToken);
-            var official = profile is null ? null : ExtractLinks(profile, item.Source)
-                .FirstOrDefault(link => new[] { "学校官网", "官方网站", "官网", "学校主页", "学校网站" }
-                    .Any(keyword => link.Text.Contains(keyword, StringComparison.OrdinalIgnoreCase))).Url;
-            enriched.Add(item with { OfficialHomepage = IsPlausibleOfficialHomepage(official) ? official : null });
+            if (File.Exists(chsiStatePath))
+                chsiStart = JsonSerializer.Deserialize<ScanState>(
+                    await File.ReadAllTextAsync(chsiStatePath, cancellationToken))?.NextIndex ?? 0;
         }
+        catch { }
+        var chsiSource = new ProvinceSource("全国", "chsi", "https://yz.chsi.com.cn/sch/", true);
+        for (var page = 0; page < 3; page++)
+        {
+            var start = (chsiStart + page * 20) % 940;
+            var pageUrl = "https://yz.chsi.com.cn/sch/?start=" + start;
+            var html = await ReadPageAsync(pageUrl, cancellationToken);
+            if (html is not null) AddSchoolLinks(html, chsiSource, pageUrl, discovered);
+        }
+
+        // Resolve the official website from CHSI's school-introduction page, then
+        // inspect the official homepage for campus/profile sections. Limit work per refresh.
+        var enrichedTasks = discovered.Take(6).Select(item =>
+            EnrichOfficialUniversityAsync(item, cancellationToken));
+        var enriched = (await Task.WhenAll(enrichedTasks)).ToList();
 
         var merged = keyUniversities.Concat(cached).Concat(enriched)
             .Where(item => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Name))
@@ -120,6 +133,9 @@ internal sealed class ProvincialAdmissionsCatalogService
             await File.WriteAllTextAsync(statePath,
                 JsonSerializer.Serialize(new ScanState((nextIndex + batchSize) % sources.Count)),
                 cancellationToken);
+            await File.WriteAllTextAsync(chsiStatePath,
+                JsonSerializer.Serialize(new ScanState((chsiStart + 60) % 940)),
+                cancellationToken);
         }
         catch { }
 
@@ -134,7 +150,8 @@ internal sealed class ProvincialAdmissionsCatalogService
         try
         {
             var json = await File.ReadAllTextAsync(path, cancellationToken);
-            var catalog = JsonSerializer.Deserialize<KeyUniversityCatalog>(json);
+            var catalog = JsonSerializer.Deserialize<KeyUniversityCatalog>(json,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
             return catalog?.Universities?.Where(item => !string.IsNullOrWhiteSpace(item.Name))
                 .Select(item => new UniversityDirectoryEntry(
                     item.Id,
@@ -149,13 +166,51 @@ internal sealed class ProvincialAdmissionsCatalogService
         catch { return new(); }
     }
 
+    private static async Task<UniversityDirectoryEntry> EnrichOfficialUniversityAsync(
+        UniversityDirectoryEntry item, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var profile = await ReadPageAsync(item.Source, cancellationToken);
+            if (profile is null) return item;
+
+            var introLink = ExtractLinks(profile, item.Source).FirstOrDefault(link =>
+                link.Text.Contains("院校简介", StringComparison.OrdinalIgnoreCase) ||
+                link.Text.Contains("学校简介", StringComparison.OrdinalIgnoreCase));
+            var intro = introLink.Url is null ? profile :
+                await ReadPageAsync(introLink.Url, cancellationToken) ?? profile;
+
+            var official = ExtractLinks(intro, introLink.Url ?? item.Source)
+                .FirstOrDefault(link => IsPlausibleOfficialHomepage(link.Url)).Url;
+            if (!IsPlausibleOfficialHomepage(official)) return item;
+
+            var homepage = await ReadPageAsync(official!, cancellationToken);
+            if (homepage is null) return item with { OfficialHomepage = official };
+
+            var keywords = new[] { "校园风光", "校园风貌", "校园景色", "校园文化", "校园掠影",
+                "学校简介", "走进学校", "校园全景", "校园生活", "校区介绍", "图片新闻" };
+            var pages = ExtractLinks(homepage, official!)
+                .Where(link => keywords.Any(keyword =>
+                    (link.Text + " " + link.Url).Contains(keyword, StringComparison.OrdinalIgnoreCase)))
+                .Select(link => link.Url)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(12)
+                .ToArray();
+
+            return item with { OfficialHomepage = official, OfficialPages = pages };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch { return item; }
+    }
+
     private static bool IsPlausibleOfficialHomepage(string? address)
     {
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             return false;
         var host = uri.DnsSafeHost.ToLowerInvariant();
         return !host.Contains("chsi.com.cn") && !host.Contains("moe.gov.cn") &&
-               !host.Contains("bjeea.cn") && !host.Contains("sceea.cn");
+               !host.Contains("bjeea.cn") && !host.Contains("sceea.cn") &&
+               !host.Contains("zhaokao.net") && !host.Contains("eea.");
     }
 
     private static async Task<List<UniversityDirectoryEntry>> DiscoverProvinceAsync(
@@ -271,4 +326,4 @@ internal sealed record KeyUniversityRecord(
     string? OfficialHomepage, string? Province);
 internal sealed record UniversityDirectoryEntry(
     string Id, string Name, string Location, string Description, string Source,
-    string? OfficialHomepage = null, string? Projects = null);
+    string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null);
