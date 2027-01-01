@@ -54,6 +54,7 @@ internal sealed class ProvincialAdmissionsCatalogService
         }
         catch { }
 
+        var keyUniversities = await LoadKeyUniversitiesAsync(pluginDirectory, cancellationToken);
         List<ProvinceSource> sources;
         try
         {
@@ -90,10 +91,25 @@ internal sealed class ProvincialAdmissionsCatalogService
         });
         var discovered = (await Task.WhenAll(tasks)).SelectMany(items => items).ToList();
 
-        var merged = cached.Concat(discovered)
+        // University profile pages often publish a separate "official website" link.
+        // Resolve a small batch per refresh to avoid turning this directory scan into a crawler flood.
+        var enriched = new List<UniversityDirectoryEntry>();
+        foreach (var item in discovered.Take(12))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var profile = await ReadPageAsync(item.Source, cancellationToken);
+            var official = profile is null ? null : ExtractLinks(profile, item.Source)
+                .FirstOrDefault(link => new[] { "学校官网", "官方网站", "官网", "学校主页", "学校网站" }
+                    .Any(keyword => link.Text.Contains(keyword, StringComparison.OrdinalIgnoreCase))).Url;
+            enriched.Add(item with { OfficialHomepage = IsPlausibleOfficialHomepage(official) ? official : null });
+        }
+
+        var merged = keyUniversities.Concat(cached).Concat(enriched)
             .Where(item => !string.IsNullOrWhiteSpace(item.Id) && !string.IsNullOrWhiteSpace(item.Name))
-            .GroupBy(item => item.Id, StringComparer.OrdinalIgnoreCase)
-            .Select(group => group.First())
+            .GroupBy(item => Regex.Replace(item.Name, @"[（(].*?[）)]", "").Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.OrderByDescending(item => !string.IsNullOrWhiteSpace(item.OfficialHomepage))
+                .ThenByDescending(item => !string.IsNullOrWhiteSpace(item.Projects))
+                .First())
             .ToList();
 
         try
@@ -108,6 +124,38 @@ internal sealed class ProvincialAdmissionsCatalogService
         catch { }
 
         return merged;
+    }
+
+    private static async Task<List<UniversityDirectoryEntry>> LoadKeyUniversitiesAsync(
+        string pluginDirectory, CancellationToken cancellationToken)
+    {
+        var path = Path.Combine(pluginDirectory, "Data", "key-universities.json");
+        if (!File.Exists(path)) return new();
+        try
+        {
+            var json = await File.ReadAllTextAsync(path, cancellationToken);
+            var catalog = JsonSerializer.Deserialize<KeyUniversityCatalog>(json);
+            return catalog?.Universities?.Where(item => !string.IsNullOrWhiteSpace(item.Name))
+                .Select(item => new UniversityDirectoryEntry(
+                    item.Id,
+                    item.Name,
+                    item.Province ?? "中国大陆",
+                    "教育部历史工程名单：" + string.Join("、", item.Projects ?? Array.Empty<string>()),
+                    item.OfficialListSource,
+                    item.OfficialHomepage,
+                    string.Join(",", item.Projects ?? Array.Empty<string>())))
+                .ToList() ?? new();
+        }
+        catch { return new(); }
+    }
+
+    private static bool IsPlausibleOfficialHomepage(string? address)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            return false;
+        var host = uri.DnsSafeHost.ToLowerInvariant();
+        return !host.Contains("chsi.com.cn") && !host.Contains("moe.gov.cn") &&
+               !host.Contains("bjeea.cn") && !host.Contains("sceea.cn");
     }
 
     private static async Task<List<UniversityDirectoryEntry>> DiscoverProvinceAsync(
@@ -217,5 +265,10 @@ internal sealed class ProvincialAdmissionsCatalogService
     private sealed record ScanState(int NextIndex);
 }
 
+internal sealed record KeyUniversityCatalog(KeyUniversityRecord[]? Universities);
+internal sealed record KeyUniversityRecord(
+    string Id, string Name, string[]? Projects, string OfficialListSource,
+    string? OfficialHomepage, string? Province);
 internal sealed record UniversityDirectoryEntry(
-    string Id, string Name, string Location, string Description, string Source);
+    string Id, string Name, string Location, string Description, string Source,
+    string? OfficialHomepage = null, string? Projects = null);
