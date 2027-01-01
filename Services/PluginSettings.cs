@@ -20,6 +20,11 @@ public sealed class PluginSettings
             }
             catch { }
         }
+        Data.Sources ??= new List<SourceDefinition>();
+        if (Data.Sources.Count == 0)
+        {
+            Data.Sources.Add(new SourceDefinition { Name = "Wikimedia Commons（内置）", Kind = "builtin", Endpoint = "https://commons.wikimedia.org/w/api.php", Enabled = true, IsBuiltIn = true, Order = 0 });
+        }
     }
 
     public string ConfigFolder { get; }
@@ -39,4 +44,25 @@ public sealed class PluginSettingsData
     public int RefreshIntervalHours { get; set; } = 24;
     public DateTime? LastContentRefreshUtc { get; set; }
     public string PreferredLanguage { get; set; } = "zh";
+    public List<SourceDefinition> Sources { get; set; } = new();
+}
+
+public sealed class SourceDefinition
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "自定义来源";
+    // website: HTML/OpenGraph; feed: RSS/Atom; json: JSON API; builtin: built-in provider.
+    public string Kind { get; set; } = "website";
+    public string Endpoint { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public bool IsBuiltIn { get; set; }
+    public int Order { get; set; }
+    // JSON property paths (dot-separated); RSS/HTML use standard metadata extraction.
+    public string ImageUrlPath { get; set; } = "image";
+    public string TitlePath { get; set; } = "title";
+    public string LicensePath { get; set; } = "license";
+    public string ArtistPath { get; set; } = "author";
+    public string SourcePagePath { get; set; } = "url";
+    // Custom sources are strict by default: a recognized open license is mandatory.
+    public bool TrustUserAuthorizedContent { get; set; }
 }
