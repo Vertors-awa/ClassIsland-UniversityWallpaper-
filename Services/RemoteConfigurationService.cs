@@ -75,18 +75,22 @@ public sealed class RemoteConfigurationService : BackgroundService
             if (!IsEnabled)
                 return _status = "远程配置已关闭；本次下载结果未应用。";
 
-            // Start the model check as soon as its descriptor is known. Configuration
-            // validation/cache work continues while the model is fetched in parallel.
-            var modelUpdateTask = _wallpaperTransitions.UpdateModelAsync(incoming.Model, cancellationToken);
             var configurationMessage = "";
 
             if (incoming.Revision < _current.Revision)
                 throw new InvalidDataException($"远程配置版本倒退（{incoming.Revision} < {_current.Revision}），已拒绝应用。");
 
-            if (incoming.Revision == _current.Revision && _current.Revision > 0)
+            var isSameConfiguration = incoming.Revision == _current.Revision && _current.Revision > 0;
+            if (isSameConfiguration &&
+                !string.Equals(hash, _activeHash, StringComparison.Ordinal))
+                throw new InvalidDataException("远程配置 revision 未递增但内容发生变化，已拒绝应用。");
+
+            // Start the model transfer only after the configuration revision has passed
+            // rollback/tampering checks. Local config caching continues during the download.
+            var modelUpdateTask = _wallpaperTransitions.UpdateModelAsync(incoming.Model, cancellationToken);
+
+            if (isSameConfiguration)
             {
-                if (!string.Equals(hash, _activeHash, StringComparison.Ordinal))
-                    throw new InvalidDataException("远程配置 revision 未递增但内容发生变化，已拒绝应用。");
                 configurationMessage = $"配置已是最新版本：{_current.ConfigVersion}（修订号 {_current.Revision}）。";
             }
             else
