@@ -28,7 +28,7 @@ public sealed class SettingsPage : SettingsPageBase
         var autoSection = new StackPanel { Spacing = 8 };
         autoSection.Children.Add(new TextBlock { Text = "全局自动管理", FontSize = 16, FontWeight = FontWeight.SemiBold });
         autoSection.Children.Add(new TextBlock { Text = "关闭后插件不会自动切换壁纸，测试按钮也不能绕过此开关；上课状态仍优先触发原壁纸恢复。", TextWrapping = TextWrapping.Wrap, Opacity = 0.68 });
-        _automaticSwitch = new ToggleSwitch { Content = "启用自动壁纸管理", IsChecked = true };
+        _automaticSwitch = new ToggleSwitch { Content = "启用自动壁纸管理", IsChecked = _service.AutomaticEnabled };
         _automaticSwitch.IsCheckedChanged += (_, _) => _service.SetAutomaticEnabled(_automaticSwitch.IsChecked ?? false);
         autoSection.Children.Add(_automaticSwitch);
         root.Children.Add(autoSection);
