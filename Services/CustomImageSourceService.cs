@@ -12,13 +12,21 @@ public sealed class CustomImageSourceService
 {
     
     private readonly PluginSettings _settings;
-    public CustomImageSourceService(PluginSettings settings) => _settings = settings;
+    private readonly RemoteConfigurationService _remoteConfiguration;
+    public CustomImageSourceService(PluginSettings settings, RemoteConfigurationService remoteConfiguration)
+    {
+        _settings = settings;
+        _remoteConfiguration = remoteConfiguration;
+    }
     public PluginSettings Settings => _settings;
 
     public async Task<IReadOnlyList<SourceImage>> GetImagesAsync(string schoolName, CancellationToken ct)
     {
         var result = new List<SourceImage>();
-        foreach (var source in _settings.Data.Sources.Where(x => x.Enabled && !x.IsBuiltIn).OrderBy(x => x.Order))
+        var remoteSources = _remoteConfiguration.Current.Sources.Where(x => x.Enabled).OrderBy(x => x.Order);
+        var localSources = _settings.Data.Sources.Where(x => x.Enabled && !x.IsBuiltIn).OrderBy(x => x.Order);
+        var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
+        foreach (var source in remoteSources.Concat(localSources))
         {
             ct.ThrowIfCancellationRequested();
             try
@@ -33,7 +41,8 @@ public sealed class CustomImageSourceService
                     "website" => ParseWebsite(body, uri, source),
                     _ => Array.Empty<SourceImage>()
                 };
-                result.AddRange(images.Where(IsAcceptable));
+                result.AddRange(images.Where(IsAcceptable).Where(image =>
+                    !blockedKeywords.Any(keyword => image.Title.Contains(keyword, StringComparison.OrdinalIgnoreCase))));
                 if (result.Count > 0) break;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
