@@ -1,0 +1,74 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Win32;
+namespace ClassIsland.UniversityWallpaper.Services;
+public sealed class WallpaperController
+{
+    private const uint SpiGetDesktopWallpaper = 0x0073, SpiSetDesktopWallpaper = 0x0014;
+    private const uint SpifUpdateIniFile = 0x01, SpifSendChange = 0x02;
+    private const int MaxPath = 32768;
+    private const string DesktopKey = @"Control Panel\Desktop";
+    private readonly string _wallpapersFolder, _backupFile;
+    private readonly ILogger _logger;
+    public bool HasBackup => File.Exists(_backupFile);
+    public WallpaperController(string configFolder, ILogger logger)
+    {
+        _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
+        _backupFile = Path.Combine(configFolder, "original-wallpaper.json");
+        _logger = logger; Directory.CreateDirectory(_wallpapersFolder);
+    }
+    public bool ApplyLatest()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        var image = Directory.EnumerateFiles(_wallpapersFolder).Where(IsSupportedImage)
+            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+        if (image is null) { _logger.LogWarning("壁纸目录中没有图片：{Folder}", _wallpapersFolder); return false; }
+        try
+        {
+            CaptureOriginalIfNeeded();
+            if (!SetWallpaper(image)) throw new InvalidOperationException("Windows 拒绝设置桌面壁纸。");
+            _logger.LogInformation("已应用校园壁纸：{Image}", Path.GetFileName(image)); return true;
+        }
+        catch (Exception ex) { _logger.LogError(ex, "应用校园壁纸失败。"); return false; }
+    }
+    public bool Restore()
+    {
+        if (!OperatingSystem.IsWindows() || !File.Exists(_backupFile)) return false;
+        try
+        {
+            var backup = JsonSerializer.Deserialize<WallpaperBackup>(File.ReadAllText(_backupFile));
+            if (backup is null) return false;
+            if (!string.IsNullOrWhiteSpace(backup.Path) && File.Exists(backup.Path)) SetWallpaper(backup.Path);
+            using (var key = Registry.CurrentUser.CreateSubKey(DesktopKey))
+            {
+                if (key is not null) { key.SetValue("WallpaperStyle", backup.WallpaperStyle ?? "10"); key.SetValue("TileWallpaper", backup.TileWallpaper ?? "0"); }
+            }
+            File.Delete(_backupFile); _logger.LogInformation("已恢复原桌面壁纸。"); return true;
+        }
+        catch (Exception ex) { _logger.LogError(ex, "恢复原桌面壁纸失败，保留备份供下次重试。"); return false; }
+    }
+    private void CaptureOriginalIfNeeded()
+    {
+        if (File.Exists(_backupFile)) return;
+        var buffer = new StringBuilder(MaxPath);
+        if (!SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0))
+            throw new InvalidOperationException("无法读取当前桌面壁纸。");
+        using var key = Registry.CurrentUser.OpenSubKey(DesktopKey);
+        var backup = new WallpaperBackup(buffer.ToString(), key?.GetValue("WallpaperStyle")?.ToString(), key?.GetValue("TileWallpaper")?.ToString());
+        var temp = _backupFile + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(backup)); File.Move(temp, _backupFile, true);
+    }
+    private static bool SetWallpaper(string path) =>
+        SystemParametersInfoSet(SpiSetDesktopWallpaper, 0, path, SpifUpdateIniFile | SpifSendChange);
+    private static bool IsSupportedImage(string path) =>
+        Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp";
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfoGet(uint action, uint param, StringBuilder value, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SystemParametersInfoW")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SystemParametersInfoSet(uint action, uint param, string value, uint flags);
+    private sealed record WallpaperBackup(string Path, string? WallpaperStyle, string? TileWallpaper);
+}

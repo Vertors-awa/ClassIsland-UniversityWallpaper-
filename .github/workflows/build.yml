@@ -1,0 +1,43 @@
+name: Build ClassIsland plugin
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore .\ClassIsland.UniversityWallpaper.csproj
+      - name: Publish and package
+        run: dotnet publish .\ClassIsland.UniversityWallpaper.csproj -c Release --no-restore -p:CreateCipx=true
+      - name: Verify cipx package
+        shell: pwsh
+        run: |
+          $packages = @(Get-ChildItem -Path .\cipx -Filter *.cipx -Recurse)
+          if ($packages.Count -eq 0) { throw "No .cipx package was produced." }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          foreach ($package in $packages) {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
+            try {
+              $names = @($zip.Entries | ForEach-Object FullName)
+              if ($names -notcontains "manifest.yml") { throw "manifest.yml missing" }
+              if ($names -notcontains "ClassIsland.UniversityWallpaper.dll") { throw "Plugin DLL missing" }
+              if ($names -contains "ClassIsland.Core.dll") { throw "ClassIsland.Core.dll must not be bundled" }
+              Write-Host "Verified package: $($package.FullName)"
+            } finally { $zip.Dispose() }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClassIsland-UniversityWallpaper-cipx
+          path: cipx/*.cipx
+          if-no-files-found: error
+          retention-days: 30
