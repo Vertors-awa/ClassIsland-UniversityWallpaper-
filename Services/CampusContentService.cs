@@ -170,7 +170,7 @@ public sealed class CampusContentService
         using (var dc = visual.RenderOpen())
         {
             dc.DrawRectangle(Brushes.Black, null, new Rect(0, 0, width, height));
-            var layout = Math.Abs(school.Id.GetHashCode()) % 4;
+            var layout = (int)((uint)school.Id.GetHashCode() % 4);
             if (layout == 0)
             {
                 DrawCover(dc, bitmap, new Rect(0, 0, width, height));
