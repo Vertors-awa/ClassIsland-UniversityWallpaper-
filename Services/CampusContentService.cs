@@ -56,7 +56,7 @@ public sealed class CampusContentService
                 history.Add(school.Id);
                 SaveHistory(history);
                 File.WriteAllText(Path.ChangeExtension(output, ".source.json"),
-                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, image.Title, image.DownloadUrl, image.License, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
+                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, image.Title, image.SourcePage, image.License, image.LicenseUrl, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
                     new JsonSerializerOptions { WriteIndented = true }));
                 return output;
             }
@@ -112,14 +112,14 @@ public sealed class CampusContentService
             if (string.IsNullOrWhiteSpace(imageUrl)) continue;
             return new LicensedImage(page.Value.GetProperty("title").GetString() ?? "Wikimedia Commons image",
                 imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
-                license, Get("Artist"), Get("Credit"), Get("AttributionRequired"));
+                license, Get("LicenseUrl"), Get("Artist"), Get("Credit"), Get("AttributionRequired"));
         }
         return null;
     }
 
     private async Task<string> CacheImageAsync(LicensedImage image, CancellationToken ct)
     {
-        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image.SourceUrl))).ToLowerInvariant();
+        var key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(image.DownloadUrl))).ToLowerInvariant();
         var path = Path.Combine(_cacheFolder, key + ".jpg");
         if (!File.Exists(path))
         {
@@ -174,5 +174,5 @@ public sealed class CampusContentService
     private static string SafeName(string value) => string.Concat(value.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
     private static string StripHtml(string value) => System.Text.RegularExpressions.Regex.Replace(value, "<.*?>", "").Trim();
     private sealed record University(string Id, string Name, string Location, string Description, string Source);
-    private sealed record LicensedImage(string Title, string DownloadUrl, string SourcePage, string License, string Artist, string Credit, string AttributionRequired);
+    private sealed record LicensedImage(string Title, string DownloadUrl, string SourcePage, string License, string LicenseUrl, string Artist, string Credit, string AttributionRequired);
 }
