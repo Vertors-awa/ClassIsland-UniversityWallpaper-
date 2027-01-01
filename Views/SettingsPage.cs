@@ -235,7 +235,9 @@ public sealed class SettingsPage : SettingsPageBase
                         $"图片：{report.ImageTitle ?? "已生成壁纸图片"}\n" +
                         $"来源页面：{report.ImageSource ?? "未提供"}\n" +
                         $"许可：{report.License ?? "未提供"}\n" +
-                        $"作者/署名：{report.Artist ?? "未提供"}\n" +
+                        $"作者：{report.Artist ?? "未提供"}\n" +
+                        $"署名信息：{report.Credit ?? "未提供"}\n" +
+                        $"是否要求署名：{(report.AttributionRequired ? "是" : "否/来源未标明")}\n" +
                         $"介绍元数据：{(report.MetadataSaved ? "已保存" : "未确认")}\n" +
                         $"资源缓存：已保存完整壁纸与配套介绍\n" +
                         applyText;
@@ -252,6 +254,7 @@ public sealed class SettingsPage : SettingsPageBase
                     pullResult.Text =
                         $"结果：失败\n" +
                         $"原因：{report.FailureReason ?? "未找到满足要求的完整资源。"}\n" +
+                        "可能原因：网络/来源不可达、来源未返回图片、图片分辨率不足、许可信息不完整或图片筛选未通过。\n" +
                         $"高校目录：{report.UniversityCount} 所\n" +
                         $"已尝试高校：{report.UniversitiesTried} 所\n" +
                         cacheText;
