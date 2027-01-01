@@ -16,6 +16,10 @@ public sealed class CampusResourceRefreshReport
     public string? FailureReason { get; set; }
     public int UniversityCount { get; set; }
     public int UniversitiesTried { get; set; }
+    public int ImagesFound { get; set; }
+    public int ImageDownloadFailures { get; set; }
+    public int ImageProcessingFailures { get; set; }
+    public List<string> SourceDiagnostics { get; set; } = new();
     public string? UniversityName { get; set; }
     public string? UniversityLocation { get; set; }
     public string? UniversityDescription { get; set; }
@@ -56,6 +60,7 @@ public sealed class CampusContentService
     private static readonly Uri MonoRollModule = new("https://exam.thisis.host/monoroll.js");
     private static readonly Uri MonoRollGallery = new("https://exam.thisis.host/config/gallery.js");
     private static readonly Uri MonoRollLicense = new("https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh");
+    private static string LastMonoRollDiagnostic = "MonoRoll 尚未检查。";
 
 
     public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration)
@@ -75,6 +80,7 @@ public sealed class CampusContentService
     {
         var report = new CampusResourceRefreshReport();
         LastRefreshReport = report;
+        _customSources.ResetDiagnostics();
         try
         {
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
@@ -90,12 +96,13 @@ public sealed class CampusContentService
             if (candidates.Count == 0) { history.Clear(); candidates = schools; }
             candidates = candidates.OrderBy(_ => _random.Next()).ToList();
 
-            foreach (var school in candidates.Take(40))
+            foreach (var school in candidates)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 report.UniversitiesTried++;
                 var image = await FindLicensedImageAsync(school.Name, cancellationToken);
                 if (image is null) continue;
+                report.ImagesFound++;
                 report.UniversityName = school.Name;
                 report.UniversityLocation = school.Location;
                 report.UniversityDescription = school.Description;
@@ -109,7 +116,18 @@ public sealed class CampusContentService
                     image.AttributionRequired.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
                     image.AttributionRequired.Equals("required", StringComparison.OrdinalIgnoreCase);
 
-                var imagePath = await CacheImageAsync(image, cancellationToken);
+                string imagePath;
+                try
+                {
+                    imagePath = await CacheImageAsync(image, cancellationToken);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    report.ImageDownloadFailures++;
+                    report.SourceDiagnostics.Add($"图片下载失败（{image.Title}）：{DescribeException(ex)}");
+                    continue;
+                }
                 var resourceId = Guid.NewGuid().ToString("N");
                 var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}-{resourceId[..8]}.jpg");
                 var pendingImage = Path.Combine(_cacheFolder, $"campus-{resourceId}.pending");
@@ -144,6 +162,13 @@ public sealed class CampusContentService
                     report.CompletedAtUtc = DateTime.UtcNow;
                     return output;
                 }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    report.ImageProcessingFailures++;
+                    report.SourceDiagnostics.Add($"图片处理/资源提交失败（{school.Name}）：{DescribeException(ex)}；旧活动资源保持不变。");
+                    continue;
+                }
                 finally
                 {
                     if (File.Exists(pendingImage)) File.Delete(pendingImage);
@@ -151,7 +176,11 @@ public sealed class CampusContentService
                 }
             }
 
-            report.FailureReason = $"已检查 {report.UniversitiesTried} 所高校（目录共 {report.UniversityCount} 所），但没有找到满足分辨率、相关性和开放许可要求的图片。";
+            report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
+            if (!string.IsNullOrWhiteSpace(LastMonoRollDiagnostic))
+                report.SourceDiagnostics.Add(LastMonoRollDiagnostic);
+            report.FailureReason = $"已检查全部 {report.UniversitiesTried}/{report.UniversityCount} 所高校；发现 {report.ImagesFound} 个通过许可/标题初筛的图片候选，图片下载失败 {report.ImageDownloadFailures} 次，图片处理失败 {report.ImageProcessingFailures} 次。" +
+                (report.SourceDiagnostics.Count == 0 ? "没有来源诊断记录。" : "详细来源诊断：" + string.Join(" | ", report.SourceDiagnostics.TakeLast(8)));
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -413,7 +442,10 @@ public sealed class CampusContentService
             var module = await Http.GetStringAsync(MonoRollModule, ct);
             if (!module.Contains("galleryCollections", StringComparison.Ordinal) ||
                 !module.Contains("https://ooo.0x0.ooo/202", StringComparison.Ordinal))
+            {
+                LastMonoRollDiagnostic = "MonoRoll：上游图库脚本结构与当前解析器不匹配，未尝试下载图片。";
                 return _monoRollCache = new List<LicensedImage>();
+            }
 
             var gallery = await Http.GetStringAsync(MonoRollGallery, ct);
             var matches = System.Text.RegularExpressions.Regex.Matches(
@@ -446,12 +478,14 @@ public sealed class CampusContentService
                 .Select(x => x.First())
                 .ToList();
             _monoRollCacheExpiresUtc = DateTime.UtcNow.AddHours(12);
+            LastMonoRollDiagnostic = $"MonoRoll：图库清单解析 {parsed.Count} 项；按当前高校相关性规则筛选时逐校判断。";
             return _monoRollCache;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch
+        catch (Exception ex)
         {
             // Mainland network restrictions or upstream outages must not block cached wallpapers.
+            LastMonoRollDiagnostic = "MonoRoll 请求/解析失败：" + DescribeException(ex);
             return _monoRollCache ?? new List<LicensedImage>();
         }
         finally { MonoRollGate.Release(); }
@@ -570,6 +604,16 @@ public sealed class CampusContentService
     private static int GetLayout(string schoolId) => (int)((uint)schoolId.GetHashCode() % 4);
     private static string SafeName(string value) => string.Concat(value.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
     private static string StripHtml(string value) => System.Text.RegularExpressions.Regex.Replace(value, "<.*?>", "").Trim();
+    private static string DescribeException(Exception ex)
+    {
+        var parts = new List<string>();
+        for (var current = ex; current is not null; current = current.InnerException!)
+        {
+            parts.Add($"{current.GetType().Name}: {current.Message}");
+            if (current.InnerException is null) break;
+        }
+        return string.Join(" → ", parts);
+    }
     private sealed record University(string Id, string Name, string Location, string Description, string Source,
         string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null,
         string? OfficialSummary = null);
