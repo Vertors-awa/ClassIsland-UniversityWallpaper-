@@ -354,6 +354,8 @@ public sealed class CampusContentService
             .First();
         return best with
         {
+            Description = entries.OrderByDescending(item => item.Description?.Length ?? 0)
+                .Select(item => item.Description).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)) ?? best.Description,
             OfficialHomepage = entries.Select(item => item.OfficialHomepage).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
             Projects = entries.Select(item => item.Projects).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
             OfficialPages = entries.SelectMany(item => item.OfficialPages ?? Array.Empty<string>())
