@@ -22,7 +22,7 @@ public sealed class LessonWallpaperService : IHostedService
     private bool _showingPluginWallpaper;
     private bool _testMode;
     private bool _suppressUntilNextStateChange;
-    private int _refreshing;
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
 
     public LessonWallpaperService(
         ILessonsService lessons,
@@ -48,7 +48,7 @@ public sealed class LessonWallpaperService : IHostedService
         _lessons.CurrentTimeStateChanged += OnStateChanged;
         _showingPluginWallpaper = _wallpaper.HasBackup;
         Synchronize();
-        if (ShouldRefreshContent()) _ = RefreshAndApplyAsync();
+        if (_settings.Data.AutomaticWallpaperEnabled && ShouldRefreshContent()) _ = RefreshAndApplyAsync();
         _logger.LogInformation("大学校园动态壁纸已启动。");
         return Task.CompletedTask;
     }
