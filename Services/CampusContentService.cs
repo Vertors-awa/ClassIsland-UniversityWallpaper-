@@ -48,7 +48,7 @@ public sealed class CampusContentService
     {
         try
         {
-            var schools = await GetUniversitiesAsync(cancellationToken);
+            var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
             if (schools.Count == 0) return null;
             var history = LoadHistory();
             var candidates = schools.Where(x => !history.Contains(x.Id)).ToList();
@@ -75,6 +75,21 @@ public sealed class CampusContentService
         catch (OperationCanceledException) { throw; }
         catch { /* Offline and transient errors fall back to the existing wallpaper cache. */ }
         return null;
+    }
+
+    private List<University> FilterUniversitiesByCategory(List<University> schools)
+    {
+        var settings = _customSources.Settings.Data;
+        return schools.Where(school =>
+        {
+            var projects = (school.Projects ?? string.Empty)
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var is985 = projects.Any(project => project.Equals("985", StringComparison.OrdinalIgnoreCase));
+            var is211 = projects.Any(project => project.Equals("211", StringComparison.OrdinalIgnoreCase));
+            if (is985) return settings.Show985Universities;
+            if (is211) return settings.Show211Universities;
+            return settings.ShowOtherUniversities;
+        }).ToList();
     }
 
     private async Task<List<University>> GetUniversitiesAsync(CancellationToken ct)
