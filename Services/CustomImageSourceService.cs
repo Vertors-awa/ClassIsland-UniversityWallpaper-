@@ -83,10 +83,22 @@ public sealed class CustomImageSourceService
 
     private static IEnumerable<SourceImage> ParseWebsite(string body, Uri page, SourceDefinition source)
     {
-        var image = Meta(body, "og:image") ?? Meta(body, "twitter:image") ?? ExtractImage(body);
-        if (image is null) yield break;
-        yield return new SourceImage(Meta(body, "og:title") ?? source.Name, new Uri(page, image).ToString(), page.ToString(),
-            Meta(body, "license") ?? "", Meta(body, "licenseurl") ?? "", Meta(body, "author") ?? "", "", "");
+        // A page-level license does not establish the license of every embedded image.
+        foreach (Match match in Regex.Matches(body, "<img\\b[^>]*>", RegexOptions.IgnoreCase))
+        {
+            var tag = match.Value;
+            string? Attr(string name)
+            {
+                var m = Regex.Match(tag, "\\b" + Regex.Escape(name) + "=['\\\"]([^'\\\"]+)['\\\"]", RegexOptions.IgnoreCase);
+                return m.Success ? WebUtility.HtmlDecode(m.Groups[1].Value) : null;
+            }
+            var image = Attr("src") ?? Attr("data-src");
+            var license = Attr("data-license");
+            var artist = Attr("data-author") ?? Attr("data-artist");
+            if (string.IsNullOrWhiteSpace(image) || string.IsNullOrWhiteSpace(license) || string.IsNullOrWhiteSpace(artist)) continue;
+            yield return new SourceImage(Attr("alt") ?? source.Name, new Uri(page, image).ToString(), page.ToString(),
+                license, Attr("data-license-url") ?? "", artist, "", "");
+        }
     }
 
     private static IEnumerable<SourceImage> ParseJson(string body, Uri page, SourceDefinition source)
@@ -120,7 +132,7 @@ public sealed class CustomImageSourceService
         string Value(string path) { var v = GetPath(item, path); return v is null ? "" : v.Value.ValueKind == JsonValueKind.String ? v.Value.GetString() ?? "" : v.Value.ToString(); }
         image = new SourceImage(Value(source.TitlePath), new Uri(page, url.Value.GetString()!).ToString(),
             Value(source.SourcePagePath) is { Length: > 0 } link ? new Uri(page, link).ToString() : page.ToString(),
-            Value(source.LicensePath), "", Value(source.ArtistPath), "", "");
+            Value(source.LicensePath), Value(source.LicenseUrlPath), Value(source.ArtistPath), "", "");
         return true;
     }
 
