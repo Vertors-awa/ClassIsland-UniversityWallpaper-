@@ -348,6 +348,7 @@ public sealed class LessonWallpaperService : IHostedService
         if (latest is null) return false;
         var applied = await _transitions.ApplyCampusAsync(_wallpaper, latest);
         if (applied) _showingPluginWallpaper = true;
+        else if (!_wallpaper.HasBackup) _showingPluginWallpaper = false; // A failed transition may have restored the original wallpaper.
         return applied;
     }
 
