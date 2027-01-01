@@ -67,7 +67,7 @@ public sealed class CampusContentService
                 history.Add(school.Id);
                 SaveHistory(history);
                 File.WriteAllText(Path.ChangeExtension(output, ".source.json"),
-                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, school.Projects, school.OfficialHomepage, school.OfficialPages, image.Title, image.SourcePage, image.License, image.LicenseUrl, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
+                    JsonSerializer.Serialize(new { school.Name, school.Location, school.Description, school.Source, school.Projects, school.OfficialHomepage, school.OfficialPages, school.OfficialSummary, image.Title, image.SourcePage, image.License, image.LicenseUrl, image.Artist, image.Credit, image.AttributionRequired, RetrievedAtUtc = DateTime.UtcNow },
                     new JsonSerializerOptions { WriteIndented = true }));
                 return output;
             }
@@ -91,7 +91,7 @@ public sealed class CampusContentService
                     .DiscoverAsync(pluginDirectory, ct);
                 list.AddRange(discovered.Select(item => new University(
                     item.Id, item.Name, item.Location, item.Description, item.Source,
-                    item.OfficialHomepage, item.Projects, item.OfficialPages)));
+                    item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary)));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch { /* Provincial portals are optional; keep bundled and cached directories. */ }
@@ -407,6 +407,7 @@ public sealed class CampusContentService
     private static string SafeName(string value) => string.Concat(value.Select(c => char.IsLetterOrDigit(c) ? c : '_'));
     private static string StripHtml(string value) => System.Text.RegularExpressions.Regex.Replace(value, "<.*?>", "").Trim();
     private sealed record University(string Id, string Name, string Location, string Description, string Source,
-        string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null);
+        string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null,
+        string? OfficialSummary = null);
     private sealed record LicensedImage(string Title, string DownloadUrl, string SourcePage, string License, string LicenseUrl, string Artist, string Credit, string AttributionRequired);
 }
