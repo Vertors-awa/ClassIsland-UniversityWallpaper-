@@ -298,7 +298,8 @@ public sealed class WallpaperTransitionService
             {
                 try
                 {
-                    modelBytes = await SafeHttp.GetBytesAsync(source.Url, (int)ModelMaxBytes, cancellationToken, requireImage: false, accept: source.Accept);
+                    modelBytes = await SafeHttp.GetBytesAsync(source.Url, (int)ModelMaxBytes, cancellationToken,
+                        requireImage: false, accept: source.Accept, timeout: TimeSpan.FromMinutes(3));
                     if (modelBytes.Length != descriptor.SizeBytes)
                         throw new InvalidDataException($"模型大小不匹配：收到 {modelBytes.Length}，预期 {descriptor.SizeBytes} bytes。");
                     var actualHash = Convert.ToHexString(SHA256.HashData(modelBytes)).ToLowerInvariant();
