@@ -1,0 +1,42 @@
+name: Sync U2-NetP model
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "20 2 * * 1"
+  push:
+    branches: [ main ]
+    paths:
+      - ".github/workflows/sync-model.yml"
+      - ".github/scripts/sync_u2netp.py"
+permissions:
+  contents: write
+concurrency:
+  group: sync-u2netp-model
+  cancel-in-progress: false
+jobs:
+  sync-model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install ONNX Runtime for model validation
+        run: python -m pip install --disable-pip-version-check onnxruntime==1.23.2
+      - name: Download and validate upstream U2-NetP
+        run: python .github/scripts/sync_u2netp.py
+      - name: Commit model and matching remote manifest
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Data/Models/u2netp.onnx Data/remote-config.json
+          if git diff --cached --quiet; then
+            echo "The repository model is already current."
+            exit 0
+          fi
+          git commit -m "chore(model): sync verified U2-NetP weights and manifest"
+          git push origin HEAD:main
