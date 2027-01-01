@@ -22,11 +22,12 @@ public sealed class PluginSettings
         }
         // Migrate existing installations that already fetched campus resources before
         // the explicit first-pull gate was introduced.
+        var migratedInitialPull = false;
         if (!Data.InitialResourcePullCompleted &&
             (Data.LastContentRefreshUtc is not null || HasExistingPairedWallpaper(configFolder)))
         {
             Data.InitialResourcePullCompleted = true;
-            Save();
+            migratedInitialPull = true;
         }
 
         Data.Sources ??= new List<SourceDefinition>();
@@ -34,6 +35,7 @@ public sealed class PluginSettings
         {
             Data.Sources.Add(new SourceDefinition { Name = "Wikimedia Commons（可选）", Kind = "builtin", Endpoint = "https://commons.wikimedia.org/w/api.php", Enabled = false, IsBuiltIn = true, Order = 100 });
         }
+        if (migratedInitialPull) Save();
     }
 
     private static bool HasExistingPairedWallpaper(string configFolder)
