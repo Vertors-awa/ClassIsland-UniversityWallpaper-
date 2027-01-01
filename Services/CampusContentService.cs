@@ -23,6 +23,8 @@ public sealed class CampusResourceRefreshReport
     public string? ImageSource { get; set; }
     public string? License { get; set; }
     public string? Artist { get; set; }
+    public string? Credit { get; set; }
+    public bool AttributionRequired { get; set; }
     public string? WallpaperPath { get; set; }
     public bool MetadataSaved { get; set; }
 }
@@ -99,6 +101,9 @@ public sealed class CampusContentService
                 report.ImageSource = image.SourcePage;
                 report.License = image.License;
                 report.Artist = image.Artist;
+                report.Credit = image.Credit;
+                report.AttributionRequired = !string.IsNullOrWhiteSpace(image.AttributionRequired) &&
+                    !image.AttributionRequired.Equals("false", StringComparison.OrdinalIgnoreCase);
 
                 var imagePath = await CacheImageAsync(image, cancellationToken);
                 var resourceId = Guid.NewGuid().ToString("N");
