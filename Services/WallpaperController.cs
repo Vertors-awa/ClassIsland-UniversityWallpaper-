@@ -85,8 +85,32 @@ public sealed class WallpaperController
         var temp = _backupFile + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(backup)); File.Move(temp, _backupFile, true);
     }
-    private static bool SetWallpaper(string path) =>
-        SystemParametersInfoSet(SpiSetDesktopWallpaper, 0, path, SpifUpdateIniFile | SpifSendChange);
+    private bool SetWallpaper(string path)
+    {
+        if (!SystemParametersInfoSet(SpiSetDesktopWallpaper, 0, path, SpifUpdateIniFile | SpifSendChange))
+        {
+            var error = Marshal.GetLastWin32Error();
+            _logger.LogError("SystemParametersInfo 设置桌面壁纸失败，Win32 错误码：{ErrorCode}", error);
+            return false;
+        }
+
+        // SPI_SUCCESS 仅表示调用被接受；再读取系统当前壁纸，确认目标路径已生效。
+        var buffer = new StringBuilder(MaxPath);
+        if (!SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0))
+        {
+            _logger.LogWarning("壁纸设置调用已返回成功，但无法回读当前桌面壁纸。Win32 错误码：{ErrorCode}", Marshal.GetLastWin32Error());
+            return false;
+        }
+        var current = buffer.ToString();
+        var expected = string.IsNullOrWhiteSpace(path) ? string.Empty : Path.GetFullPath(path);
+        var actual = string.IsNullOrWhiteSpace(current) ? string.Empty : Path.GetFullPath(current);
+        if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogError("壁纸设置调用已返回成功，但系统当前壁纸路径不匹配。目标：{Expected}；实际：{Actual}", expected, actual);
+            return false;
+        }
+        return true;
+    }
     private static bool IsSupportedImage(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp";
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SystemParametersInfoW")]
