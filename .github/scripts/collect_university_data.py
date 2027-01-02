@@ -29,6 +29,7 @@ NETWORK_POOL = None
 NETWORK_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
 NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(8)
 HOST_RATE_LOCK = threading.Lock()
+HOST_LOCKS = {}
 HOST_LAST_REQUEST = {}
 HOST_MIN_INTERVAL = 1.0
 CPU_PROCESSING = threading.Semaphore(CPU_WORKERS)
@@ -513,14 +514,20 @@ def main():
         source_errors=[]
         source_statuses=[]
         for fn,future in zip(source_functions,source_futures):
+            source_one_started=time.monotonic()
+            print(f"[source:start] {s['name']} {fn.__name__}",flush=True)
             try:
                 source_items=future.result()
                 candidates.extend(source_items)
                 status="ok" if source_items else "empty"
-                source_statuses.append({"source":fn.__name__,"status":status,"candidateCount":len(source_items)})
+                source_statuses.append({"source":fn.__name__,"status":status,"candidateCount":len(source_items),
+                                        "elapsedSeconds":round(time.monotonic()-source_one_started,2)})
+                print(f"[source:done] {s['name']} {fn.__name__} candidates={len(source_items)} elapsed={time.monotonic()-source_one_started:.1f}s",flush=True)
             except Exception as exc:
+                print(f"[source:error] {s['name']} {fn.__name__} elapsed={time.monotonic()-source_one_started:.1f}s error={exc}",flush=True)
                 source_errors.append({"source":fn.__name__,"error":str(exc)[:500]})
-                source_statuses.append({"source":fn.__name__,"status":"error","candidateCount":0,"error":str(exc)[:500]})
+                source_statuses.append({"source":fn.__name__,"status":"error","candidateCount":0,
+                                        "elapsedSeconds":round(time.monotonic()-source_one_started,2),"error":str(exc)[:500]})
         stage_times["candidate_sources_seconds"]=round(time.monotonic()-source_started,2)
         old=previous.get(sid,{})
         old_images=old.get("images",[])
