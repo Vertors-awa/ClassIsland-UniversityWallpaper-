@@ -510,6 +510,43 @@ def monoroll_candidates(school):
     return [x for x in _MONOROLL_CACHE if image_metadata_allowed(x.get("title", "")) and
             monoroll_matches_school(x.get("title", ""), school["name"])][:10]
 
+def perceptual_image_hash(path):
+    """Return a 64-bit average hash for visual near-duplicate detection."""
+    image = Image.open(path).convert("L").resize((8, 8))
+    pixels = list(image.getdata())
+    average = sum(pixels) / max(1, len(pixels))
+    value = 0
+    for index, pixel in enumerate(pixels):
+        if pixel >= average:
+            value |= 1 << index
+    return value
+
+
+def remove_visual_duplicates(items, max_hamming_distance=5):
+    """Keep the highest-quality representative of visually near-identical images."""
+    ordered = sorted(items, key=lambda item: item.get("qualityScore", 0), reverse=True)
+    kept = []
+    hashes = []
+    seen_urls = set()
+    for item in ordered:
+        url = item.get("url", "")
+        if url and url in seen_urls:
+            continue
+        path = ROOT / item.get("file", "")
+        try:
+            fingerprint = perceptual_image_hash(path)
+        except Exception:
+            # Invalid/unreadable images fail closed instead of entering the gallery.
+            continue
+        if any((fingerprint ^ prior).bit_count() <= max_hamming_distance for prior in hashes):
+            continue
+        kept.append(item)
+        hashes.append(fingerprint)
+        if url:
+            seen_urls.add(url)
+    return kept
+
+
 def quality_score(item):
     width=int(item.get("width",0)); height=int(item.get("height",0))
     pixels=width*height
@@ -532,10 +569,10 @@ def validate_existing_image(path, item):
             if actual_sha.lower()!=str(expected_sha).lower(): return False
         # Only images with a well-formed, matching digest may use the v3 fast path.
         # Legacy/missing-digest images must pass the full image inspection again.
-        if item.get("filterVersion")=="campus-filter-v3" and expected_sha: return True
+        if item.get("filterVersion")=="campus-filter-v4" and expected_sha: return True
         image=Image.open(BytesIO(payload)); image.verify()
         image=Image.open(BytesIO(payload)); width,height=image.size
-        if width<320 or height<180: return False
+        if width<1280 or height<720: return False
         if image.mode in ("RGBA","LA"):
             alpha=image.getchannel("A")
             transparent=sum(1 for value in alpha.resize((64,64)).getdata() if value<32)/4096
@@ -566,7 +603,7 @@ def inspect_download(candidate, school, dest):
         original.verify()
         original=Image.open(BytesIO(raw))
         w,h=original.size
-        if w<320 or h<180: return None
+        if w<1280 or h<720: return None
         if original.mode in ("RGBA","LA"):
             alpha=original.getchannel("A")
             transparent=sum(1 for value in alpha.resize((64,64)).getdata() if value < 32) / 4096
@@ -603,7 +640,7 @@ def inspect_download(candidate, school, dest):
         file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
         candidate.update({"id":source_digest[:20],"file":str(path.relative_to(ROOT)).replace("\\","/"),
                           "sourceSha256":source_digest,"sha256":file_digest,"bytes":path.stat().st_size,"width":w,"height":h,
-                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v3"})
+                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v4"})
         return candidate
     except Exception:
         return None
@@ -695,7 +732,7 @@ def main():
                 retained["sourceSha256"]=retained.get("sourceSha256") or retained.get("sha256","")
                 retained["sha256"]=hashlib.sha256(local_file.read_bytes()).hexdigest()
                 retained["qualityScore"]=retained.get("qualityScore",quality_score(retained))
-                retained["filterVersion"]="campus-filter-v3"
+                retained["filterVersion"]="campus-filter-v4"
                 old_urls.add(retained.get("url",""))
                 for key in ("subjectFile","maskFile"):
                     if retained.get(key):
@@ -724,6 +761,11 @@ def main():
             except Exception as exc:
                 source_errors.append({"source":"image-download","error":str(exc)[:240]})
         stage_times["image_download_and_screen_seconds"]=round(time.monotonic()-download_started,2)
+        # Re-screen all retained and newly downloaded assets under the current quality
+        # threshold, then collapse exact-URL and perceptual near-duplicates.
+        unique_images = remove_visual_duplicates(list(selected.values()) + list(new_selected.values()))
+        selected = {item["id"]: item for item in unique_images if item in selected.values()}
+        new_selected = {item["id"]: item for item in unique_images if item in new_selected.values()}
         gallery=sorted(selected.values(),key=lambda x:x.get("qualityScore",0),reverse=True)[:10]
         for item in sorted(new_selected.values(),key=lambda x:x.get("qualityScore",0),reverse=True):
             if len(gallery)<10:
