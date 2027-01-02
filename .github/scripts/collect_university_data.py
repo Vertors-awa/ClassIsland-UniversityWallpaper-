@@ -122,8 +122,8 @@ def image_metadata_allowed(title, description=""):
 
 def monoroll_matches_school(title, school_name):
     """MonoRoll records must explicitly identify the target university; generic campus terms are insufficient."""
-    normalized_title = re.sub(r"\\s+", " ", (title or "").casefold()).strip()
-    normalized_school = re.sub(r"\\s+", " ", (school_name or "").casefold()).strip()
+    normalized_title = re.sub(r"\s+", " ", (title or "").casefold()).strip()
+    normalized_school = re.sub(r"\s+", " ", (school_name or "").casefold()).strip()
     return bool(normalized_school) and normalized_school in normalized_title
 
 
