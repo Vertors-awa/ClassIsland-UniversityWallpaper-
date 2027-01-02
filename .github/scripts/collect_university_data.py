@@ -120,6 +120,13 @@ def image_metadata_allowed(title, description=""):
     return not BLOCK.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS_SCENE.search(text))
 
 
+def monoroll_matches_school(title, school_name):
+    """MonoRoll records must explicitly identify the target university; generic campus terms are insufficient."""
+    normalized_title = re.sub(r"\\s+", " ", (title or "").casefold()).strip()
+    normalized_school = re.sub(r"\\s+", " ", (school_name or "").casefold()).strip()
+    return bool(normalized_school) and normalized_school in normalized_title
+
+
 def text_sources(school):
     result = {"name": school["name"], "province": school.get("province") or "", "city": school.get("location") or "",
               "concise": "", "full": school.get("fallbackDescription") or "", "sources": [], "translation_pending": True}
@@ -276,11 +283,8 @@ def monoroll_candidates(school):
                             "artist":author,"redistributable":False,"sourceType":"monoroll"})
         except Exception:
             _MONOROLL_CACHE=[]
-    institution=("大学","学院","高校","university","college","institute")
-    campus=("校园","校门","操场","教学楼","图书馆","宿舍","校区","campus","building","library","dormitory","gate","hall")
-    return [x for x in _MONOROLL_CACHE if image_metadata_allowed(x["title"]) and
-            any(w in x["title"].lower() for w in institution) and
-            (school["name"].lower() in x["title"].lower() or any(w in x["title"].lower() for w in campus))][:10]
+    return [x for x in _MONOROLL_CACHE if image_metadata_allowed(x.get("title", "")) and
+            monoroll_matches_school(x.get("title", ""), school["name"])][:10]
 
 def quality_score(item):
     width=int(item.get("width",0)); height=int(item.get("height",0))
@@ -294,11 +298,11 @@ def quality_score(item):
     return max(0,min(100,int(resolution+aspect+source+scenic_bonus-penalty)))
 
 def validate_existing_image(path, item):
-    if BLOCK.search(item.get("title","")) or item.get("license") not in LICENSES: return False
+    if not image_metadata_allowed(item.get("title", "")) or item.get("license") not in LICENSES: return False
     try:
         payload=path.read_bytes()
         if item.get("sha256") and hashlib.sha256(payload).hexdigest()!=item["sha256"]: return False
-        if item.get("filterVersion")=="campus-filter-v2": return True
+        if item.get("filterVersion")=="campus-filter-v3": return True
         image=Image.open(BytesIO(payload)); image.verify()
         image=Image.open(BytesIO(payload)); width,height=image.size
         if width<320 or height<180: return False
@@ -360,7 +364,7 @@ def inspect_download(candidate, school, dest):
         file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
         candidate.update({"id":source_digest[:20],"file":str(path.relative_to(ROOT)).replace("\\","/"),
                           "sourceSha256":source_digest,"sha256":file_digest,"bytes":path.stat().st_size,"width":w,"height":h,
-                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v2"})
+                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v3"})
         return candidate
     except Exception:
         return None
