@@ -23,6 +23,7 @@ public sealed class SettingsPage : SettingsPageBase
     private readonly RemoteConfigurationService _remoteConfiguration;
     private readonly WallpaperTransitionService _transitions;
     private readonly PublishedResourceService _publishedResources;
+    private readonly CampusContentService _campusContent;
     private readonly StackPanel _wallpaperLibrary = new() { Spacing = 8 };
     private readonly ProgressBar _profileProgress = new() { Minimum = 0, Maximum = 1, Value = 0, Height = 10 };
     private readonly TextBlock _profileProgressText = new() { Text = "尚未开始主体配置任务。", TextWrapping = TextWrapping.Wrap };
@@ -31,13 +32,14 @@ public sealed class SettingsPage : SettingsPageBase
     private readonly ToggleSwitch _automaticSwitch;
     private readonly StackPanel _sourceList;
 
-    public SettingsPage(LessonWallpaperService service, PluginSettings settings, RemoteConfigurationService remoteConfiguration, WallpaperTransitionService transitions, PublishedResourceService publishedResources)
+    public SettingsPage(LessonWallpaperService service, PluginSettings settings, RemoteConfigurationService remoteConfiguration, WallpaperTransitionService transitions, PublishedResourceService publishedResources, CampusContentService campusContent)
     {
         _service = service;
         _settings = settings;
         _remoteConfiguration = remoteConfiguration;
         _transitions = transitions;
         _publishedResources = publishedResources;
+        _campusContent = campusContent;
         _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900, Background = new SolidColorBrush(Color.FromRgb(18, 27, 42)) };
         root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
@@ -430,6 +432,17 @@ public sealed class SettingsPage : SettingsPageBase
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         };
         root.Children.Add(resourceDescription);
+        var fullIntroText = new TextBlock
+        {
+            Text = _campusContent.GetActiveFullDescription() ?? "当前壁纸尚未保存完整高校介绍。",
+            TextWrapping = TextWrapping.Wrap
+        };
+        root.Children.Add(new Expander
+        {
+            Header = "查看当前高校完整介绍",
+            Content = new ScrollViewer { Content = fullIntroText, MaxHeight = 220 },
+            IsExpanded = false
+        });
         var lastSuccess = new TextBlock
         {
             Text = _settings.Data.LastContentRefreshUtc is DateTime last
@@ -479,7 +492,8 @@ public sealed class SettingsPage : SettingsPageBase
                         $"资源缓存：已保存完整壁纸与配套介绍\n" +
                         $"来源诊断：\n{(report.SourceDiagnostics.Count == 0 ? "无额外诊断" : string.Join("\n", report.SourceDiagnostics.TakeLast(8)))}\n" +
                         applyText;
-                    _status.Text = "拉取成功。壁纸图片与介绍文字已作为同一资源版本缓存。";
+                    fullIntroText.Text = string.IsNullOrWhiteSpace(report.UniversityFullDescription) ? "本次资料源未提供完整介绍。" : report.UniversityFullDescription;
+                    _status.Text = "拉取成功。壁纸图片、精简简介和完整介绍已分别保存。";
                     resourceDescription.Text = "资源已完成首次拉取。此后插件会按刷新间隔在后台静默更新壁纸与配套介绍；只有完整生成并保存新版本后才会切换，失败时保留当前可用版本。";
                     refresh.Content = "立即手动更新壁纸与介绍";
                     lastSuccess.Text = $"最近成功拉取：{DateTime.Now:yyyy-MM-dd HH:mm:ss}";

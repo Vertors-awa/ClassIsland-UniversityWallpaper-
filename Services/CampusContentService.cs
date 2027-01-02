@@ -25,6 +25,7 @@ public sealed class CampusResourceRefreshReport
     public string? UniversityName { get; set; }
     public string? UniversityLocation { get; set; }
     public string? UniversityDescription { get; set; }
+    public string? UniversityFullDescription { get; set; }
     public string? ImageTitle { get; set; }
     public string? ImageSource { get; set; }
     public string? License { get; set; }
@@ -230,6 +231,7 @@ public sealed class CampusContentService
                     report.UniversityName = school.Name;
                     report.UniversityLocation = school.Location;
                     report.UniversityDescription = school.Description;
+                    report.UniversityFullDescription = string.IsNullOrWhiteSpace(school.OfficialSummary) ? school.Description : school.OfficialSummary;
                     report.ImageTitle = image.Title;
                     report.ImageSource = image.SourcePage;
                     report.License = image.License;
@@ -284,6 +286,7 @@ public sealed class CampusContentService
         report.UniversityName = published.UniversityName;
         report.UniversityLocation = published.Location;
         report.UniversityDescription = published.Description;
+        report.UniversityFullDescription = string.IsNullOrWhiteSpace(published.FullDescription) ? published.Description : published.FullDescription;
         report.ImageTitle = published.Title;
         report.ImageSource = published.SourcePage;
         report.License = published.License;
@@ -296,6 +299,31 @@ public sealed class CampusContentService
         report.SourceDiagnostics.Add("已从预制高校图库选择一张图片；后续刷新将轮换图库资源。");
         report.CompletedAtUtc = DateTime.UtcNow;
         return published.ImagePath;
+    }
+
+    public string? GetActiveFullDescription()
+    {
+        try
+        {
+            if (!File.Exists(_activeManifestFile)) return null;
+            using var manifest = JsonDocument.Parse(File.ReadAllText(_activeManifestFile));
+            if (!manifest.RootElement.TryGetProperty("ActiveMetadataFileName", out var nameValue) ||
+                nameValue.ValueKind != JsonValueKind.String) return null;
+            var name = nameValue.GetString();
+            if (string.IsNullOrWhiteSpace(name) || !string.Equals(name, Path.GetFileName(name), StringComparison.Ordinal))
+                return null;
+            var metadataPath = Path.Combine(_wallpapersFolder, name);
+            if (!File.Exists(metadataPath)) return null;
+            using var metadata = JsonDocument.Parse(File.ReadAllText(metadataPath));
+            foreach (var field in new[] { "OfficialSummary", "FullDescription", "Description" })
+            {
+                if (metadata.RootElement.TryGetProperty(field, out var value) &&
+                    value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()))
+                    return value.GetString();
+            }
+        }
+        catch { }
+        return null;
     }
 
     private void ActivateResource(string resourceId, string imagePath, string metadataPath)

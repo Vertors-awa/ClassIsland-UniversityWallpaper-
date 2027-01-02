@@ -8,7 +8,7 @@ using Microsoft.Extensions.Logging;
 namespace ClassIsland.UniversityWallpaper.Services;
 
 public sealed record PublishedWallpaper(string ResourceId, string ImagePath, string MetadataPath,
-    string UniversityName, string Location, string Description, string Title, string SourcePage,
+    string UniversityName, string Location, string Description, string FullDescription, string Title, string SourcePage,
     string License, string Artist);
 
 /// <summary>Downloads the small release index and lazily fetches hash-verified per-university packages.</summary>
@@ -186,7 +186,7 @@ public sealed class PublishedResourceService : BackgroundService
                         JsonSerializer.Serialize(new { nextIndex = selectedIndex + 1, updatedAtUtc = DateTime.UtcNow }), cancellationToken);
 
                     return new PublishedWallpaper(schoolId + "-" + imageId, localImage, localMetadata, schoolName,
-                        schoolLocation, description.Concise, title, sourcePage, license, artist);
+                        schoolLocation, description.Concise, description.Full, title, sourcePage, license, artist);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception ex)
