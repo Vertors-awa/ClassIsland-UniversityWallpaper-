@@ -180,7 +180,7 @@ public sealed class CampusContentService
                 var pendingMetadata = metadataPath + ".tmp";
                 try
                 {
-                    ComposeWallpaper(selected.ImagePath, pendingImage, school, image);
+                    var imageResolutionScale = ComposeWallpaper(selected.ImagePath, pendingImage, school, image);
                     var metadata = JsonSerializer.Serialize(new
                     {
                         ResourceId = resourceId,
@@ -189,6 +189,7 @@ public sealed class CampusContentService
                         school.Name, school.Location, school.Description, school.Source, school.Projects,
                         school.OfficialHomepage, school.OfficialPages, school.OfficialSummary, school.AdmissionsSourcePage,
                         school.DescriptionSource, school.DescriptionRetrievedAtUtc,
+                        ImageResolutionScale = imageResolutionScale,
                         image.Title, image.SourcePage, image.License, image.LicenseUrl,
                         image.Artist, image.Credit, image.AttributionRequired,
                         SelectionScore = selected.Score,
@@ -1137,21 +1138,23 @@ public sealed class CampusContentService
         if (failure is not null) throw new InvalidDataException("图片格式或分辨率校验失败。", failure);
     }
 
-    private static void ComposeWallpaper(string imagePath, string outputPath, University school, LicensedImage image)
+    private static double ComposeWallpaper(string imagePath, string outputPath, University school, LicensedImage image)
     {
         Exception? failure = null;
+        var imageResolutionScale = 1.0;
         var thread = new Thread(() =>
         {
-            try { ComposeWallpaperCore(imagePath, outputPath, school, image); }
+            try { imageResolutionScale = ComposeWallpaperCore(imagePath, outputPath, school, image); }
             catch (Exception ex) { failure = ex; }
         });
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         thread.Join();
         if (failure is not null) throw new InvalidOperationException("生成校园壁纸失败。", failure);
+        return imageResolutionScale;
     }
 
-    private static void ComposeWallpaperCore(string imagePath, string outputPath, University school, LicensedImage image)
+    private static double ComposeWallpaperCore(string imagePath, string outputPath, University school, LicensedImage image)
     {
         var bitmap = new BitmapImage();
         bitmap.BeginInit();
@@ -1215,6 +1218,7 @@ public sealed class CampusContentService
         encoder.Frames.Add(BitmapFrame.Create(render));
         using var file = File.Create(outputPath);
         encoder.Save(file);
+        return imageResolutionScale;
     }
 
     private static string BuildUniversityIntroduction(University school)

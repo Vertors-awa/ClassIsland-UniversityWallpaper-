@@ -632,7 +632,10 @@ public sealed class WallpaperTransitionService
         var schoolName = Read("Name");
         var location = Read("Location");
         var description = Read("Description");
+        var descriptionSource = Read("DescriptionSource");
         var officialSummary = Read("OfficialSummary");
+        var imageResolutionScale = root.TryGetProperty("ImageResolutionScale", out var scaleValue) &&
+            scaleValue.TryGetDouble(out var parsedScale) ? Math.Clamp(parsedScale, 0.72, 1.28) : 1.0;
         var projects = Read("Projects");
         var homepage = Read("OfficialHomepage");
         var imageTitle = Read("Title");
@@ -642,7 +645,8 @@ public sealed class WallpaperTransitionService
         if (string.IsNullOrWhiteSpace(schoolName)) return null;
 
         var sections = new List<string>();
-        if (!string.IsNullOrWhiteSpace(description)) sections.Add("学校概况\n" + description.Trim());
+        if (!string.IsNullOrWhiteSpace(description))
+            sections.Add((string.IsNullOrWhiteSpace(descriptionSource) ? "学校概况" : "学校概况（百度百科）") + "\n" + description.Trim());
         if (!string.IsNullOrWhiteSpace(officialSummary)) sections.Add("办学与发展\n" + officialSummary.Trim());
         if (!string.IsNullOrWhiteSpace(projects)) sections.Add("高校类别\n" + projects.Replace(",", " · "));
         if (!string.IsNullOrWhiteSpace(location)) sections.Add("所在地\n" + location.Trim());
@@ -681,19 +685,19 @@ public sealed class WallpaperTransitionService
             {
                 case 0:
                     DrawOverlayText(dc, location, 29, new Rect(116, 820, 1000, 55), false);
-                    DrawOverlayText(dc, introduction, 21, new Rect(116, 885, 1000, 70), false);
+                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 1000, 70, 21 * imageResolutionScale), new Rect(116, 885, 1000, 70), false);
                     break;
                 case 1:
                     DrawOverlayText(dc, location, 27, new Rect(1380, 420, 470, 100), false);
-                    DrawOverlayText(dc, introduction, 18, new Rect(1380, 540, 470, 250), false);
+                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 470, 250, 18 * imageResolutionScale), new Rect(1380, 540, 470, 250), false);
                     break;
                 case 2:
                     DrawOverlayText(dc, location, 26, new Rect(80, 895, 700, 50), false);
-                    DrawOverlayText(dc, introduction, 19, new Rect(850, 810, 980, 130), false);
+                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 980, 130, 19 * imageResolutionScale), new Rect(850, 810, 980, 130), false);
                     break;
                 case 3:
                     DrawOverlayText(dc, location, 27, new Rect(1250, 420, 600, 65), false);
-                    DrawOverlayText(dc, introduction, 18, new Rect(1250, 520, 600, 260), false);
+                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 600, 260, 18 * imageResolutionScale), new Rect(1250, 520, 600, 260), false);
                     break;
             }
             DrawOverlayText(dc, credit, 12, new Rect(35, 1038, 1850, 28), false);
@@ -722,6 +726,15 @@ public sealed class WallpaperTransitionService
         formatted.MaxTextHeight = bounds.Height;
         formatted.Trimming = TextTrimming.CharacterEllipsis;
         dc.DrawText(formatted, new Point(bounds.X, bounds.Y));
+    }
+
+    private static double AdaptiveFontSize(string text, double width, double height, double preferred)
+    {
+        var estimatedLines = Math.Max(1, text.Split('\n').Sum(line =>
+            Math.Max(1, (int)Math.Ceiling(line.Length * preferred / Math.Max(1, width)))));
+        var availableLines = Math.Max(1, height / (preferred * 1.45));
+        var scale = Math.Min(1.0, Math.Sqrt(availableLines / estimatedLines));
+        return Math.Clamp(preferred * scale, 13, preferred);
     }
 
     private sealed record TransitionTextLayers(BitmapSource Panel, BitmapSource Title, BitmapSource Description);
