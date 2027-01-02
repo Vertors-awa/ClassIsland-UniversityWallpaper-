@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collect public university photo metadata and separately licensed campus photos."""
 from __future__ import annotations
-import argparse, hashlib, ipaddress, json, os, re, socket, time, shutil
+import argparse, hashlib, ipaddress, json, os, re, socket, time, shutil, subprocess, threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
@@ -27,8 +27,19 @@ def validate_public_url(url):
         literal=ipaddress.ip_address(host)
         addresses=[literal]
     except ValueError:
-        records=socket.getaddrinfo(host,parsed.port or 443,type=socket.SOCK_STREAM)
-        addresses=[ipaddress.ip_address(record[4][0]) for record in records]
+        # Run DNS resolution in a killable process because getaddrinfo has no portable timeout.
+        try:
+            resolved=subprocess.run(["getent","ahosts",host],capture_output=True,text=True,timeout=6,check=True)
+        except subprocess.TimeoutExpired as exc:
+            raise TimeoutError(f"DNS lookup timed out after 6s: {host}") from exc
+        except (subprocess.CalledProcessError, FileNotFoundError) as exc:
+            raise OSError(f"DNS lookup failed: {host}: {exc}") from exc
+        addresses=[]
+        for line in resolved.stdout.splitlines():
+            fields=line.split()
+            if fields:
+                try: addresses.append(ipaddress.ip_address(fields[0]))
+                except ValueError: pass
     if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("source resolves to a non-public IP address")
 
@@ -39,7 +50,7 @@ def get(url, timeout=20):
         session.headers.update(HEADERS)
         for _ in range(6):
             validate_public_url(current)
-            response=session.get(current,timeout=timeout,allow_redirects=False)
+            response=session.get(current,timeout=(10,timeout),allow_redirects=False)
             if response.is_redirect:
                 location=response.headers.get("Location")
                 response.close()
@@ -287,8 +298,11 @@ def main():
             try: previous={x["id"]:x for x in json.loads(p.read_text("utf-8")).get("universities",[])}
             except Exception: pass
     diagnostics=[]; records=[]; personal_records=[]
+    progress_lock=threading.Lock(); progress={"completed":0}
     def collect(s):
-        sid=s["id"]; out=DATA/"universities"/sid; images=out/"images"; images.mkdir(parents=True,exist_ok=True)
+        sid=s["id"]; started=time.monotonic()
+        print(f"[school:start] {s['name']} ({sid})",flush=True)
+        out=DATA/"universities"/sid; images=out/"images"; images.mkdir(parents=True,exist_ok=True)
         text=text_sources(s)
         if previous_root:
             old_description=previous_root/"wallpaper-data"/"universities"/sid/"description.json"
@@ -327,7 +341,7 @@ def main():
                 selected[retained["id"]]=retained
         new_selected={}
         fresh_candidates=[x for x in candidates if x.get("redistributable") and x.get("url") not in old_urls]
-        with ThreadPoolExecutor(max_workers=8) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             futures=[pool.submit(inspect_download,c,s,images) for c in fresh_candidates]
             for f in as_completed(futures):
                 item=f.result()
@@ -350,12 +364,19 @@ def main():
             "personalUseCandidates":personal,"imageCount":len(gallery)},ensure_ascii=False,indent=2),"utf-8")
         diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),"qualifiedCount":len(gallery),
                             "textSources":text["sources"],"status":"ok" if gallery else "no-qualified-public-image"})
+        with progress_lock:
+            progress["completed"] += 1
+            done=progress["completed"]
+        print(f"[school:done] {done}/{len(schools)} {s['name']} ({sid}) candidates={len(candidates)} licensed_images={len(gallery)} elapsed={time.monotonic()-started:.1f}s",flush=True)
         if gallery:
             records.append({"id":sid,"name":s["name"],"province":s.get("province") or "", "location":s.get("location") or "",
                             "projects":s.get("projects",[]),"officialHomepage":s.get("officialHomepage") or "", "description":"wallpaper-data/universities/"+sid+"/description.json",
                             "images":gallery})
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        list(pool.map(collect,schools))
+    # Six schools in parallel; each school can process ten licensed image candidates concurrently.
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures=[pool.submit(collect,school) for school in schools]
+        for future in as_completed(futures):
+            future.result()
     index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records,"personalUseCatalog":personal_records}
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
     (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
