@@ -122,6 +122,11 @@ HOST_COOLDOWN_UNTIL = {}
 REQUEST_CONNECT_TIMEOUT = 10
 REQUEST_READ_TIMEOUT = 25
 REQUEST_RETRIES = 3
+COLLECTION_TEST_MODE = False
+TEST_RETRY_AFTER_CAP_SECONDS = 3.0
+TEST_CONNECT_TIMEOUT = 5
+TEST_READ_TIMEOUT = 10
+TEST_REQUEST_RETRIES = 2
 CPU_PROCESSING = threading.Semaphore(CPU_WORKERS)
 
 def submit_network(fn, *args):
@@ -159,18 +164,18 @@ def validate_public_url(url):
     if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("source resolves to a non-public IP address")
 
-def retry_after_seconds(value, default=2.0):
-    """Parse Retry-After seconds or HTTP-date; cap one cooldown at five minutes."""
+def retry_after_seconds(value, default=2.0, max_wait=300.0):
+    """Parse Retry-After seconds or HTTP-date, with an environment-specific cap."""
     if not value:
         return float(default)
     try:
-        return min(300.0, max(1.0, float(value)))
+        return min(float(max_wait), max(1.0, float(value)))
     except (TypeError, ValueError):
         try:
             target = parsedate_to_datetime(value)
             if target.tzinfo is None:
                 target = target.replace(tzinfo=timezone.utc)
-            return min(300.0, max(1.0, (target - datetime.now(timezone.utc)).total_seconds()))
+            return min(float(max_wait), max(1.0, (target - datetime.now(timezone.utc)).total_seconds()))
         except (TypeError, ValueError, OverflowError):
             return float(default)
 
@@ -205,9 +210,12 @@ def get(url, timeout=REQUEST_READ_TIMEOUT, headers=None):
                 host_lock = HOST_LOCKS.setdefault(host, threading.Lock())
             response = None
             last_error = None
-            for attempt in range(REQUEST_RETRIES):
+            retries = TEST_REQUEST_RETRIES if COLLECTION_TEST_MODE else REQUEST_RETRIES
+            for attempt in range(retries):
                 with host_lock:
                     wait = host_wait_seconds(host)
+                    if COLLECTION_TEST_MODE:
+                        wait = min(wait, TEST_RETRY_AFTER_CAP_SECONDS)
                     if wait:
                         time.sleep(wait)
                     try:
@@ -216,22 +224,25 @@ def get(url, timeout=REQUEST_READ_TIMEOUT, headers=None):
                             request_started = time.monotonic()
                             response = session.get(
                                 current,
-                                timeout=(REQUEST_CONNECT_TIMEOUT, max(REQUEST_READ_TIMEOUT, min(timeout, 60))),
+                                timeout=(TEST_CONNECT_TIMEOUT if COLLECTION_TEST_MODE else REQUEST_CONNECT_TIMEOUT, min(TEST_READ_TIMEOUT, timeout) if COLLECTION_TEST_MODE else max(REQUEST_READ_TIMEOUT, min(timeout, 60))),
                                 allow_redirects=False,
                             )
                         HOST_LAST_REQUEST[host] = time.monotonic()
                     except (requests.ConnectionError, requests.Timeout, OSError) as exc:
                         HOST_LAST_REQUEST[host] = time.monotonic()
                         last_error = exc
-                        if attempt + 1 >= REQUEST_RETRIES:
+                        if attempt + 1 >= retries:
                             raise
-                        time.sleep(min(8.0, 2.0 ** attempt))
+                        backoff = min(1.0, 2.0 ** attempt) if COLLECTION_TEST_MODE else min(8.0, 2.0 ** attempt)
+                        time.sleep(backoff)
                         continue
                     if response.status_code in (429, 500, 502, 503, 504):
                         fallback = (15.0 * (2 ** attempt)) if response.status_code == 429 else (2.0 ** attempt)
-                        delay = retry_after_seconds(response.headers.get("Retry-After"), default=fallback)
+                        delay = retry_after_seconds(response.headers.get("Retry-After"), default=fallback, max_wait=TEST_RETRY_AFTER_CAP_SECONDS if COLLECTION_TEST_MODE else 300.0)
                         extend_host_cooldown(host, delay)
-                        if attempt + 1 < REQUEST_RETRIES:
+                        if COLLECTION_TEST_MODE and response.status_code == 429:
+                            break
+                        if attempt + 1 < retries:
                             response.close()
                             response = None
                             continue
@@ -780,7 +791,10 @@ def main():
     ap.add_argument("--previous-dir")
     ap.add_argument("--school-ids", help="Comma-separated school IDs; omitted means all 112 schools")
     ap.add_argument("--data-dir", default="wallpaper-data", help="Output directory, relative to repository root")
+    ap.add_argument("--test-mode", action="store_true", help="Use short network timeouts and fast-fail rate-limit handling for isolated sample tests")
     args=ap.parse_args()
+    global COLLECTION_TEST_MODE
+    COLLECTION_TEST_MODE = bool(args.test_mode)
     global DATA
     DATA=(ROOT / args.data_dir).resolve()
     if ROOT not in DATA.parents:
