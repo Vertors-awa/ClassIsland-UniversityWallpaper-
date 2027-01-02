@@ -386,8 +386,26 @@ def inspect_download(candidate, school, dest):
         return None
 
 def main():
-    ap=argparse.ArgumentParser(); ap.add_argument("--previous-dir"); args=ap.parse_args()
-    schools=load_schools(); stage=DATA/"staging"; stage.mkdir(parents=True,exist_ok=True)
+    ap=argparse.ArgumentParser()
+    ap.add_argument("--previous-dir")
+    ap.add_argument("--school-ids", help="Comma-separated school IDs; omitted means all 112 schools")
+    ap.add_argument("--data-dir", default="wallpaper-data", help="Output directory, relative to repository root")
+    args=ap.parse_args()
+    global DATA
+    DATA=(ROOT / args.data_dir).resolve()
+    if ROOT not in DATA.parents:
+        raise ValueError("--data-dir must be a child directory of the repository root")
+    schools=load_schools()
+    if args.school_ids:
+        requested=[x.strip() for x in args.school_ids.split(",") if x.strip()]
+        if not requested or len(requested)!=len(set(requested)):
+            raise ValueError("--school-ids must contain unique, non-empty IDs")
+        by_id={x["id"]:x for x in schools}
+        unknown=sorted(set(requested)-set(by_id))
+        if unknown:
+            raise ValueError("unknown school IDs: "+", ".join(unknown))
+        schools=[by_id[x] for x in requested]
+    stage=DATA/"staging"; stage.mkdir(parents=True,exist_ok=True)
     previous={}
     previous_root=Path(args.previous_dir) if args.previous_dir else None
     if previous_root and (previous_root/"index.json").exists():
@@ -506,7 +524,7 @@ def main():
         print(f"[school:done] {done}/{len(schools)} {s['name']} ({sid}) candidates={len(candidates)} licensed_images={len(gallery)} elapsed={time.monotonic()-started:.1f}s",flush=True)
         if gallery:
             records.append({"id":sid,"name":s["name"],"province":s.get("province") or "", "location":s.get("location") or "",
-                            "projects":s.get("projects",[]),"officialHomepage":s.get("officialHomepage") or "", "description":"wallpaper-data/universities/"+sid+"/description.json",
+                            "projects":s.get("projects",[]),"officialHomepage":s.get("officialHomepage") or "", "description":str((DATA/"universities"/sid/"description.json").relative_to(ROOT)).replace("\\\\","/"),
                             "images":gallery})
     # A single process-wide pool handles parallel source lookups and image downloads.
     # Request slots bound all outbound HTTP/DNS work; CPU OCR/QR remains separately throttled.
