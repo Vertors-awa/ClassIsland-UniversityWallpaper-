@@ -10,6 +10,7 @@ internal static class SafeHttp
 {
     // Resolve and connect to the exact validated public IP. This prevents a DNS
     // rebinding window between validation and the HTTP client's own DNS lookup.
+    private static readonly SemaphoreSlim RequestGate = new(32, 32);
     private static readonly HttpClient Client = CreateClient();
 
     private static HttpClient CreateClient()
@@ -35,6 +36,9 @@ internal static class SafeHttp
         if (!Uri.TryCreate(address, UriKind.Absolute, out var uri))
             throw new InvalidOperationException("请求地址不是有效的绝对 URL。");
 
+        await RequestGate.WaitAsync(requestToken);
+        try
+        {
         for (var hop = 0; hop <= 4; hop++)
         {
             ValidateUri(uri);
@@ -86,6 +90,11 @@ internal static class SafeHttp
         }
 
         throw new HttpRequestException("重定向次数超过限制（最多 4 次）。");
+        }
+        finally
+        {
+            RequestGate.Release();
+        }
     }
 
     private static void ValidateUri(Uri uri)
