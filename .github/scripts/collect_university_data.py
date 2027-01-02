@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
 BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot|拼图|collage|montage", re.I)
 PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广告|招生简章|宣传片|promotion|promotional|admission", re.I)
-CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|campus|university|college|building|library", re.I)
+CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|校门|景观|风景|建筑|广场|庭院|湖|林荫道|campus|university|college|building|library|landscape|scenic|architecture|gate|courtyard|garden|quad", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
 # Network I/O is globally bounded; CPU-heavy OCR/QR inspection is separately throttled.
@@ -186,7 +186,7 @@ def official_candidates(school):
     return found
 
 def commons_candidates(school):
-    query = f'"{school["name"]}" campus'
+    query = f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people'
     api = "https://commons.wikimedia.org/w/api.php"
     params = {"action":"query","format":"json","generator":"search","gsrsearch":query,"gsrnamespace":6,
               "gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":2400}
@@ -198,7 +198,7 @@ def commons_candidates(school):
     for page in (data.get("query",{}).get("pages",{}) or {}).values():
         info=(page.get("imageinfo") or [{}])[0]; meta=info.get("extmetadata",{})
         title=page.get("title","")
-        if BLOCK.search(title) or not CAMPUS.search(title): continue
+        if BLOCK.search(title) or re.search(r"人像|合影|集体照|毕业照|军训|活动现场|人群|crowd|portrait|group photo|graduation|event|people", title, re.I) or not CAMPUS.search(title): continue
         license_name=meta.get("LicenseShortName",{}).get("value","")
         artist=BeautifulSoup(meta.get("Artist",{}).get("value",""),"html.parser").get_text(" ",strip=True)
         if license_name not in LICENSES: continue
@@ -209,7 +209,7 @@ def commons_candidates(school):
 
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
-    params = {"q": f'"{school["name"]}" campus', "license": "cc0,by,by-sa,pdm", "page_size": 30}
+    params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people', "license": "cc0,by,by-sa,pdm", "page_size": 30}
     try:
         data = get(api + "?" + requests.compat.urlencode(params)).json()
     except Exception:
@@ -217,7 +217,7 @@ def openverse_candidates(school):
     out=[]
     for item in data.get("results",[]):
         title = " ".join([item.get("title",""), item.get("description","")])
-        if BLOCK.search(title) or not CAMPUS.search(title): continue
+        if BLOCK.search(title) or re.search(r"人像|合影|集体照|毕业照|军训|活动现场|人群|crowd|portrait|group photo|graduation|event|people", title, re.I) or not CAMPUS.search(title): continue
         license_code=item.get("license","").lower()
         version=item.get("license_version") or "4.0"
         license_name={"cc0":"CC0","pdm":"Public domain","by":f"CC BY {version}","by-sa":f"CC BY-SA {version}"}.get(license_code,"")
@@ -267,8 +267,9 @@ def quality_score(item):
     ratio=width/max(1,height)
     aspect=15 if 1.45 <= ratio <= 2.0 else (8 if 1.2 <= ratio <= 2.2 else 0)
     source=10 if item.get("sourceType")=="wikimedia-commons" else (8 if item.get("sourceType")=="openverse" else 5)
-    penalty=15 if PROMO.search(item.get("title","")) else 0
-    return max(0,min(100,int(resolution+aspect+source-penalty)))
+    penalty=(15 if PROMO.search(item.get("title","")) else 0) + (22 if re.search(r"人像|合影|集体照|毕业照|军训|活动现场|人群|crowd|portrait|group photo|graduation|event|people", item.get("title",""), re.I) else 0)
+    scenic_bonus=12 if re.search(r"风景|景观|全景|建筑|教学楼|图书馆|校门|广场|庭院|湖|林荫道|landscape|scenic|architecture|building|library|gate|courtyard|garden|panorama|quad", item.get("title",""), re.I) else 0
+    return max(0,min(100,int(resolution+aspect+source+scenic_bonus-penalty)))
 
 def validate_existing_image(path, item):
     if BLOCK.search(item.get("title","")) or item.get("license") not in LICENSES: return False
