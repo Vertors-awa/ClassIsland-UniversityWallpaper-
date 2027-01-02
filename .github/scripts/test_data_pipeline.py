@@ -184,6 +184,39 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn('image_metadata_allowed(', body)
 
 
+
+    def test_openverse_anonymous_page_size_respects_limit_and_maps_licenses(self):
+        module = load_collector_module()
+        captured = {}
+        class Response:
+            def json(self):
+                return {"results": [
+                    {"title": "武汉大学校园全景", "description": "校园风景", "license": "cc0",
+                     "url": "https://images.example/wuhan.jpg", "foreign_landing_url": "https://openverse.org/image/1"},
+                    {"title": "毕业合影", "description": "武汉大学校园", "license": "cc0",
+                     "url": "https://images.example/group.jpg"}
+                ]}
+        original_get = module.get
+        original_urlencode = module.requests.compat.urlencode
+        try:
+            module.get = lambda url, **kwargs: (captured.setdefault("url", url) and Response())
+            module.requests.compat.urlencode = lambda params: (captured.setdefault("params", dict(params)) and "encoded")
+            result = module.openverse_candidates({"name": "武汉大学"})
+        finally:
+            module.get = original_get
+            module.requests.compat.urlencode = original_urlencode
+        self.assertEqual(20, captured["params"]["page_size"])
+        self.assertEqual("cc0,by,by-sa,pdm", captured["params"]["license"])
+        self.assertEqual(1, len(result))
+        self.assertEqual("CC0", result[0]["license"])
+        self.assertTrue(result[0]["redistributable"])
+
+    def test_openverse_anonymous_page_size_never_exceeds_twenty(self):
+        source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        body = source[source.index('def openverse_candidates('):source.index('_MONOROLL_CACHE = None')]
+        self.assertIn('"page_size": 20', body)
+        self.assertNotIn('"page_size": 30', body)
+
     def test_monoroll_requires_explicit_target_school(self):
         module=load_collector_module()
         self.assertTrue(module.monoroll_matches_school('清华大学校园全景', '清华大学'))
