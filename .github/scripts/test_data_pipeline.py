@@ -527,4 +527,26 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('if: always()', workflow)
         self.assertIn('if-no-files-found: warn', workflow)
 
+    def test_sample_vision_threshold_sweep_is_monotonic_and_separate(self):
+        module = load_collector_module()
+        module.VISION_AUDIT_PROFILE = "relaxed"
+        scores = [0.000001] * len(module.VISION_LABELS)
+        scores[0] = 0.000020
+        scores[5] = 0.000015
+        results = module.evaluate_vision_thresholds(scores)
+        self.assertEqual(
+            [0.000005, 0.00001, 0.000025, 0.00005],
+            [item["campusFloor"] for item in results],
+        )
+        self.assertEqual(
+            ["pass", "pass", "review", "review"],
+            [item["verdict"] for item in results],
+        )
+        # Strong negative evidence must reject at every relaxed floor.
+        scores[2] = 0.001
+        self.assertEqual(
+            ["reject"] * 4,
+            [item["verdict"] for item in module.evaluate_vision_thresholds(scores)],
+        )
+
 if __name__=='__main__': unittest.main()
