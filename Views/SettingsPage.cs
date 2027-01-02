@@ -241,8 +241,16 @@ public sealed class SettingsPage : SettingsPageBase
         lockSwitch.IsCheckedChanged += (_, _) =>
         {
             _settings.Data.TextPositionLocked = lockSwitch.IsChecked ?? false;
-            if (!_settings.Data.TextPositionLocked) _settings.Data.TextLayoutMode = "auto";
-            else if (_settings.Data.TextLayoutMode == "auto") _settings.Data.TextLayoutMode = "bottom-left";
+            if (!_settings.Data.TextPositionLocked)
+            {
+                _settings.Data.TextLayoutMode = "auto";
+                layoutCombo.SelectedIndex = 0;
+            }
+            else if (_settings.Data.TextLayoutMode == "auto")
+            {
+                _settings.Data.TextLayoutMode = "bottom-left";
+                layoutCombo.SelectedIndex = 3;
+            }
             _settings.Save();
         };
         layoutCombo.SelectionChanged += (_, _) =>
@@ -298,6 +306,11 @@ public sealed class SettingsPage : SettingsPageBase
         Canvas.SetLeft(previewPanel, Math.Clamp(_settings.Data.ManualTextPositionX * 420, 0, 246));
         Canvas.SetTop(previewPanel, Math.Clamp(_settings.Data.ManualTextPositionY * 236, 0, 154));
         positionPreview.Children.Add(previewPanel);
+        layoutCombo.SelectionChanged += (_, _) =>
+        {
+            Canvas.SetLeft(previewPanel, Math.Clamp(_settings.Data.ManualTextPositionX * 420, 0, 246));
+            Canvas.SetTop(previewPanel, Math.Clamp(_settings.Data.ManualTextPositionY * 236, 0, 154));
+        };
         var dragging = false;
         var dragOffset = new Point();
         previewPanel.PointerPressed += (_, e) =>

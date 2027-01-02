@@ -41,6 +41,9 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('16 * (1 - descriptionOpacity)',transition)
         self.assertIn('glassBackground = CreateBlurred',transition)
         self.assertIn('CopyImageForWallpaper', (ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8'))
+        settings=(ROOT/'Views/SettingsPage.cs').read_text(encoding='utf-8')
+        self.assertIn('layoutCombo.SelectedIndex = 3',settings)
+        self.assertIn('Canvas.SetLeft(previewPanel',settings)
 
     def test_incremental_client_contract(self):
         service=(ROOT/'Services/PublishedResourceService.cs').read_text(encoding='utf-8')
