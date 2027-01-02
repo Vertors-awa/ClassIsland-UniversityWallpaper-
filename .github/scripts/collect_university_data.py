@@ -148,14 +148,14 @@ def get(url, timeout=REQUEST_READ_TIMEOUT, headers=None):
                             raise
                         time.sleep(min(8.0, 2.0 ** attempt))
                         continue
-                if response.status_code in (429, 500, 502, 503, 504):
-                    fallback = (15.0 * (2 ** attempt)) if response.status_code == 429 else (2.0 ** attempt)
-                    delay = retry_after_seconds(response.headers.get("Retry-After"), default=fallback)
-                    extend_host_cooldown(host, delay)
-                    if attempt + 1 < REQUEST_RETRIES:
-                        response.close()
-                        response = None
-                        continue
+                    if response.status_code in (429, 500, 502, 503, 504):
+                        fallback = (15.0 * (2 ** attempt)) if response.status_code == 429 else (2.0 ** attempt)
+                        delay = retry_after_seconds(response.headers.get("Retry-After"), default=fallback)
+                        extend_host_cooldown(host, delay)
+                        if attempt + 1 < REQUEST_RETRIES:
+                            response.close()
+                            response = None
+                            continue
                 break
             if response is None:
                 if last_error:
