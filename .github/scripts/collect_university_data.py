@@ -325,14 +325,26 @@ def official_candidates(school):
             raise RuntimeError(f"official image page failed ({page}): {exc}") from exc
     return found
 
+SCHOOL_SEARCH_ALIASES = {
+    "武汉大学": ["Wuhan University"],
+}
+
+
+def school_search_names(school):
+    name = school.get("name", "").strip()
+    return list(dict.fromkeys([name] + SCHOOL_SEARCH_ALIASES.get(name, [])))
+
+
 def commons_candidates(school):
     api = "https://commons.wikimedia.org/w/api.php"
-    terms=[
-        f'"{school["name"]}" campus',
-        f'"{school["name"]}" 校园',
-        f'"{school["name"]}" university building',
-        f'"{school["name"]}" university landscape'
-    ]
+    terms=[]
+    for name in school_search_names(school):
+        terms.extend([
+            f'"{name}" campus',
+            f'"{name}" 校园' if name == school.get("name") else f'"{name}" university',
+            f'"{name}" university building',
+            f'"{name}" university landscape'
+        ])
     out=[]
     seen=set()
     for query in terms:
@@ -447,26 +459,27 @@ def loc_candidates(school):
 
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
-    params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
-              "license": "cc0,by,by-sa,pdm", "page_size": 20}
-    # Anonymous Openverse requests are capped at 20 results per page.
-    # Keep the limit explicit so future changes cannot silently reintroduce HTTP 401.
-    data=get(api + "?" + requests.compat.urlencode(params)).json()
     out=[]
-    for item in data.get("results",[]):
-        title = " ".join([item.get("title",""), item.get("description","")])
-        if not image_metadata_allowed(title): continue
-        license_code=item.get("license","").lower()
-        version=item.get("license_version") or "4.0"
-        license_name={"cc0":"CC0","pdm":"Public domain","by":f"CC BY {version}","by-sa":f"CC BY-SA {version}"}.get(license_code,"")
-        if license_name not in LICENSES: continue
-        artist=item.get("creator") or ""
-        if license_code in ("by","by-sa") and not artist: continue
-        out.append({"title":item.get("title") or school["name"]+" campus photo",
-                    "url":item.get("url") or item.get("thumbnail"),
-                    "page":item.get("foreign_landing_url") or item.get("detail_url"),
-                    "license":license_name,"licenseUrl":item.get("license_url",""),
-                    "artist":artist,"redistributable":True,"sourceType":"openverse"})
+    # Search both the local-language name and known canonical English aliases.
+    # Anonymous Openverse requests are capped at 20 results per page.
+    for name in school_search_names(school):
+        params = {"q": f'"{name}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
+                  "license": "cc0,by,by-sa,pdm", "page_size": 20}
+        data=get(api + "?" + requests.compat.urlencode(params)).json()
+        for item in data.get("results",[]):
+            title = " ".join([item.get("title",""), item.get("description","")])
+            if not image_metadata_allowed(title): continue
+            license_code=item.get("license","").lower()
+            version=item.get("license_version") or "4.0"
+            license_name={"cc0":"CC0","pdm":"Public domain","by":f"CC BY {version}","by-sa":f"CC BY-SA {version}"}.get(license_code,"")
+            if license_name not in LICENSES: continue
+            artist=item.get("creator") or ""
+            if license_code in ("by","by-sa") and not artist: continue
+            out.append({"title":item.get("title") or school["name"]+" campus photo",
+                        "url":item.get("url") or item.get("thumbnail"),
+                        "page":item.get("foreign_landing_url") or item.get("detail_url"),
+                        "license":license_name,"licenseUrl":item.get("license_url",""),
+                        "artist":artist,"redistributable":True,"sourceType":"openverse"})
     return out
 
 
@@ -568,6 +581,15 @@ def inspect_download(candidate, school, dest):
                 words=[word.strip() for word,confidence in zip(data.get("text",[]),data.get("conf",[]))
                        if word.strip() and float(confidence) >= 45]
                 if len(words) >= 48 and sum(len(word) for word in words) >= 180: return None
+                # Reject signboards/nameplates dominated by readable text, but do not
+                # reject ordinary campus scenes for a small amount of incidental signage.
+                if len(words) >= 4 and sum(len(word) for word in words) >= 12:
+                    boxes = [(int(w), int(h)) for w,h,word,confidence in zip(
+                        data.get("width",[]), data.get("height",[]), data.get("text",[]), data.get("conf",[])
+                    ) if word.strip() and float(confidence) >= 60]
+                    text_area = sum(max(0,w) * max(0,h) for w,h in boxes)
+                    if text_area / max(1, image.width * image.height) >= 0.18:
+                        return None
             except Exception:
                 pass
             # QR detection is an additional hard rejection when OpenCV is available.
