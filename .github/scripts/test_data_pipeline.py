@@ -220,7 +220,7 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('def perceptual_image_hash(', source)
         self.assertIn('def remove_visual_duplicates(', source)
         self.assertIn('unique_images = remove_visual_duplicates(', source)
-        self.assertIn('campus-filter-v4', source)
+        self.assertIn('campus-filter-v5', source)
 
     def test_openverse_anonymous_page_size_never_exceeds_twenty(self):
         source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
@@ -237,7 +237,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_existing_image_filter_version_and_metadata_gate(self):
         source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
-        self.assertIn('campus-filter-v4', source)
+        self.assertIn('campus-filter-v5', source)
         self.assertNotIn('campus-filter-v3" and expected_sha: return True', source)
         module=load_collector_module()
         self.assertFalse(module.image_metadata_allowed('Library interior'))
@@ -255,7 +255,7 @@ class CatalogTests(unittest.TestCase):
 
     def test_retained_images_receive_current_filter_version(self):
         source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
-        self.assertIn('retained["filterVersion"]="campus-filter-v4"', source)
+        self.assertIn('retained["filterVersion"]="campus-filter-v5"', source)
         self.assertNotIn('retained["filterVersion"]="campus-filter-v3"', source)
 
     def test_v4_fast_path_requires_matching_sha256(self):
@@ -281,7 +281,7 @@ class CatalogTests(unittest.TestCase):
                     open=lambda stream: (calls.append(True) or ValidImage())
                 )
                 base = {"title": "清华大学校园风景", "license": "CC BY 4.0",
-                        "filterVersion": "campus-filter-v4"}
+                        "filterVersion": "campus-filter-v5"}
 
                 # A valid v4 digest may use the fast path without decoding the image.
                 self.assertTrue(module.validate_existing_image(
@@ -302,6 +302,41 @@ class CatalogTests(unittest.TestCase):
                 ))
             finally:
                 module.Image = original_image
+
+    def test_siglip_visual_audit_rejects_signage_people_and_ambiguous_images(self):
+        module = load_collector_module()
+        count = len(module.VISION_LABELS)
+        self.assertEqual(8, count)
+
+        campus = [0.05] * count
+        campus[0] = 0.78
+        campus[5] = 0.72
+        self.assertEqual(("pass", "campus-scene"), module.classify_vision_scores(campus))
+
+        sign = [0.05] * count
+        sign[0] = 0.24
+        sign[1] = 0.81
+        self.assertEqual(("reject", "signage"), module.classify_vision_scores(sign))
+
+        banner = [0.04] * count
+        banner[0] = 0.18
+        banner[2] = 0.75
+        self.assertEqual(("reject", "poster_or_banner"), module.classify_vision_scores(banner))
+
+        ambiguous = [0.2] * count
+        self.assertEqual(("review", "ambiguous-visual-content"), module.classify_vision_scores(ambiguous))
+        self.assertEqual(("review", "invalid-model-output"), module.classify_vision_scores([0.1]))
+
+    def test_visual_model_is_collection_only_and_never_changes_license_gate(self):
+        source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        workflow = (ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
+        project = (ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
+        self.assertIn('google/siglip-base-patch16-224', source)
+        self.assertIn('CAMPUS_VISION_MODEL', workflow)
+        self.assertIn('verdict != "pass"', source)
+        self.assertIn('if not candidate.get("redistributable"): return None', source)
+        self.assertNotIn('transformers', project.lower())
+        self.assertNotIn('torch', project.lower())
 
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
