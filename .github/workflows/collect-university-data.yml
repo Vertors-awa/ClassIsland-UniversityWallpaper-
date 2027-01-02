@@ -31,34 +31,31 @@ jobs:
           sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
           python -m pip install --upgrade pip
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install transformers==4.49.0 sentencepiece==0.2.0 protobuf==5.29.5 requests beautifulsoup4 pillow opencv-python-headless pytesseract
-      - name: Preflight SigLIP tokenizer, weights and inference
+          python -m pip install open_clip_torch==2.31.0 requests beautifulsoup4 pillow opencv-python-headless pytesseract
+      - name: Preflight MobileCLIP2-S0 tokenizer, weights and inference
         run: |
           python - <<'PY'
-          import google.protobuf
-          import sentencepiece
           import torch
+          import open_clip
           from PIL import Image
-          from transformers import AutoModel, AutoProcessor
 
-          model_id = "google/siglip-base-patch16-224"
-          labels = [
-              "a real university campus with academic buildings and trees",
-              "a non-campus scene unrelated to a university",
-          ]
-          processor = AutoProcessor.from_pretrained(model_id)
-          model = AutoModel.from_pretrained(model_id)
-          model.eval()
-          inputs = processor(
-              text=labels,
-              images=Image.new("RGB", (224, 224), color=(96, 128, 96)),
-              padding="max_length",
-              return_tensors="pt",
+          model, _, preprocess = open_clip.create_model_and_transforms(
+              "MobileCLIP2-S0", pretrained="dfndr2b",
+              image_mean=(0, 0, 0), image_std=(1, 1, 1),
           )
+          tokenizer = open_clip.get_tokenizer("MobileCLIP2-S0")
+          labels = [
+              "a real outdoor photograph of a university campus with academic buildings and trees",
+              "a photograph of a university campus garden, lake, courtyard and walkway",
+              "a map, diagram, infographic or floor plan, not a photograph",
+          ]
+          model.eval()
           with torch.inference_mode():
-              outputs = model(**inputs)
-          assert outputs.logits_per_image.shape == (1, len(labels)), outputs.logits_per_image.shape
-          print("SigLIP preflight passed:", model_id, "logits shape", tuple(outputs.logits_per_image.shape), "protobuf", google.protobuf.__version__)
+              text_features = model.encode_text(tokenizer(labels))
+              image_features = model.encode_image(preprocess(Image.new("RGB", (224, 224), color=(96, 128, 96))).unsqueeze(0))
+              logits = 100.0 * (image_features / image_features.norm(dim=-1, keepdim=True)) @ (text_features / text_features.norm(dim=-1, keepdim=True)).T
+          assert logits.shape == (1, len(labels)), logits.shape
+          print("MobileCLIP2-S0 preflight passed; logits shape:", tuple(logits.shape))
           PY
       - name: Download last published data for scheduled full collection
         if: github.event_name == 'schedule'
@@ -102,12 +99,12 @@ jobs:
           assert all(1 <= len(x['images']) <= 10 for x in index['universities'])
           vision=diagnostics.get('visionModel', {})
           assert vision.get('enabled') is True, vision
-          assert vision.get('model') == 'google/siglip-base-patch16-224', vision
-          assert vision.get('promptVersion') == 'campus-v3', vision
+          assert vision.get('model') == 'MobileCLIP2-S0 (OpenCLIP; dfndr2b)', vision
+          assert vision.get('promptVersion') == 'campus-v4-mobileclip2', vision
           assert vision.get('profile') == 'relaxed', vision
-          assert vision.get('decisionVersion') == 'campus-v3-thresholds-v3-sweep', vision
+          assert vision.get('decisionVersion') == 'campus-v4-mobileclip2-softmax', vision
           assert vision.get('sweepEnabled') is True, vision
-          assert vision.get('thresholdSweepFloors') == [0.000005, 0.00001, 0.000025, 0.00005], vision
+          assert vision.get('thresholdSweepFloors') == [0.18, 0.22, 0.26, 0.3], vision
           assert len(vision.get('thresholdSweepCounts', {})) == 4, vision
           decisions=vision.get('decisions', {})
           assert decisions.get('error', 0) == 0, decisions
