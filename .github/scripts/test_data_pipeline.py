@@ -55,7 +55,7 @@ class CatalogTests(unittest.TestCase):
         source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
         for keyword in ('二维码','校徽','校标','logo','Public domain','CC BY-SA','pytesseract','PROMO =','qualityScore','filterVersion'):
             self.assertIn(keyword,source)
-        for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates','internet_archive_candidates'):
+        for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates','internet_archive_candidates','loc_candidates'):
             self.assertIn(source_name,source)
         self.assertIn('"sourceStatuses"',source)
         self.assertIn('"imageSourceStatusCounts"',source)
@@ -155,6 +155,7 @@ class CatalogTests(unittest.TestCase):
             'wikimedia-commons':('def commons_candidates(', 'def openverse_candidates('),
             'openverse':('def openverse_candidates(', '_MONOROLL_CACHE = None'),
             'monoroll':('def monoroll_candidates(', 'def quality_score('),
+            'loc':('def loc_candidates(', 'def openverse_candidates('),
         }
         for name,(start,end) in functions.items():
             with self.subTest(source=name):
