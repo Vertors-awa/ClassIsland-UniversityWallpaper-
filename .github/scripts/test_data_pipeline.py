@@ -346,6 +346,7 @@ class CatalogTests(unittest.TestCase):
         workflow = (ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
         project = (ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
         self.assertIn('google/siglip-base-patch16-224', source)
+        self.assertIn('VISION_PROMPT_VERSION = "campus-v2"', source)
         self.assertIn('CAMPUS_VISION_MODEL', workflow)
         self.assertIn('verdict != "pass"', source)
         self.assertIn('if not candidate.get("redistributable"): return None', source)
