@@ -230,8 +230,8 @@ public sealed class SettingsPage : SettingsPageBase
             Content = "锁定手动文字位置（关闭时自动根据主体位置避让）",
             IsChecked = _settings.Data.TextPositionLocked
         };
-        var layoutNames = new[] { "左上", "右上", "左下", "右下", "自由拖动" };
-        var layoutModes = new[] { "top-left", "top-right", "bottom-left", "bottom-right", "manual" };
+        var layoutNames = new[] { "自动避让", "左上", "右上", "左下", "右下", "自由拖动" };
+        var layoutModes = new[] { "auto", "top-left", "top-right", "bottom-left", "bottom-right", "manual" };
         var layoutCombo = new ComboBox
         {
             ItemsSource = layoutNames,
@@ -248,6 +248,13 @@ public sealed class SettingsPage : SettingsPageBase
         {
             if (layoutCombo.SelectedIndex < 0 || layoutCombo.SelectedIndex >= layoutModes.Length) return;
             _settings.Data.TextLayoutMode = layoutModes[layoutCombo.SelectedIndex];
+            if (_settings.Data.TextLayoutMode == "auto")
+            {
+                _settings.Data.TextPositionLocked = false;
+                lockSwitch.IsChecked = false;
+                _settings.Save();
+                return;
+            }
             _settings.Data.TextPositionLocked = true;
             lockSwitch.IsChecked = true;
             if (_settings.Data.TextLayoutMode == "top-left") { _settings.Data.ManualTextPositionX = 0.04; _settings.Data.ManualTextPositionY = 0.06; }
@@ -300,7 +307,7 @@ public sealed class SettingsPage : SettingsPageBase
             _settings.Data.TextPositionLocked = true;
             _settings.Data.TextLayoutMode = "manual";
             lockSwitch.IsChecked = true;
-            layoutCombo.SelectedIndex = 4;
+            layoutCombo.SelectedIndex = 5;
             e.Handled = true;
         };
         previewPanel.PointerMoved += (_, e) =>
@@ -336,7 +343,8 @@ public sealed class SettingsPage : SettingsPageBase
             if (glassCombo.SelectedIndex < 0) return;
             _settings.Data.GlassStrength = glassCombo.SelectedIndex;
             _settings.Save();
-            _status.Text = "液态玻璃强度已更新；重新打开设置页后所有面板样式同步刷新。";
+            foreach (var card in root.Children.OfType<Border>()) UpdateGlassCard(card);
+            _status.Text = "液态玻璃强度已更新，当前页面面板样式已同步刷新。";
         };
         glassSection.Children.Add(glassCombo);
         root.Children.Add(glassSection);
@@ -508,20 +516,26 @@ public sealed class SettingsPage : SettingsPageBase
 
     private Border CreateGlassCard(Control child)
     {
-        var strength = Math.Clamp(_settings.Data.GlassStrength, 0, 2);
-        var alpha = strength switch { 0 => (byte)218, 2 => (byte)96, _ => (byte)158 };
-        var borderAlpha = strength switch { 0 => (byte)145, 2 => (byte)45, _ => (byte)88 };
-        var radius = strength switch { 0 => 24, 2 => 14, _ => 19 };
-        return new Border
+        var border = new Border
         {
             Child = child,
             Padding = new Thickness(14),
             Margin = new Thickness(0, 3),
-            CornerRadius = new CornerRadius(radius),
-            BorderThickness = new Thickness(1),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlpha, 235, 244, 255)),
-            Background = new SolidColorBrush(Color.FromArgb(alpha, 37, 54, 76))
+            BorderThickness = new Thickness(1)
         };
+        UpdateGlassCard(border);
+        return border;
+    }
+
+    private void UpdateGlassCard(Border border)
+    {
+        var strength = Math.Clamp(_settings.Data.GlassStrength, 0, 2);
+        var alpha = strength switch { 0 => (byte)218, 2 => (byte)96, _ => (byte)158 };
+        var borderAlpha = strength switch { 0 => (byte)145, 2 => (byte)45, _ => (byte)88 };
+        var radius = strength switch { 0 => 24, 2 => 14, _ => 19 };
+        border.CornerRadius = new CornerRadius(radius);
+        border.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlpha, 235, 244, 255));
+        border.Background = new SolidColorBrush(Color.FromArgb(alpha, 37, 54, 76));
     }
 
     private IEnumerable<string> EnumerateWallpaperFiles()
