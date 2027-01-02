@@ -13,21 +13,98 @@ public sealed class WallpaperController
     private const uint SpifUpdateIniFile = 0x01, SpifSendChange = 0x02;
     private const int MaxPath = 32768;
     private const string DesktopKey = @"Control Panel\Desktop";
-    private readonly string _wallpapersFolder, _backupFile, _backupImageBase;
+    private readonly string _wallpapersFolder, _backupFile, _backupImageBase, _activeManifestFile;
     private readonly ILogger _logger;
     public bool HasBackup => File.Exists(_backupFile);
+    public bool HasAvailableWallpaper => GetLatestWallpaperPath() is not null;
+    public bool IsLatestApplied
+    {
+        get
+        {
+            if (!OperatingSystem.IsWindows()) return false;
+            var latest = GetLatestWallpaperPath();
+            if (latest is null) return false;
+            var buffer = new StringBuilder(MaxPath);
+            return SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0) &&
+                   string.Equals(Path.GetFullPath(buffer.ToString()), Path.GetFullPath(latest), StringComparison.OrdinalIgnoreCase);
+        }
+    }
     public WallpaperController(string configFolder, ILogger logger)
     {
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
         _backupFile = Path.Combine(configFolder, "original-wallpaper.json");
         _backupImageBase = Path.Combine(configFolder, "original-wallpaper.backup");
+        _activeManifestFile = Path.Combine(_wallpapersFolder, "active-resource.json");
         _logger = logger; Directory.CreateDirectory(_wallpapersFolder);
     }
+    public string? GetLatestWallpaperPath()
+    {
+        if (!Directory.Exists(_wallpapersFolder)) return null;
+        if (File.Exists(_activeManifestFile))
+        {
+            try
+            {
+                using var manifest = JsonDocument.Parse(File.ReadAllText(_activeManifestFile));
+                var root = manifest.RootElement;
+                var active = ReadManifestFile(root, "ActiveFileName");
+                if (IsUsableManifestResource(active)) return active;
+                var previous = ReadManifestFile(root, "PreviousFileName");
+                if (IsUsableManifestResource(previous)) return previous;
+                return null; // A manifest exists: never select an uncommitted newer/orphaned file.
+            }
+            catch
+            {
+                _logger.LogWarning("活动壁纸资源清单损坏；不自动提升未提交的缓存文件。");
+                return null;
+            }
+        }
+
+        // One-time compatibility fallback for installations created before the manifest existed.
+        return Directory.EnumerateFiles(_wallpapersFolder).Where(IsCompleteWallpaperResource)
+            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+    }
+
+    private string? ReadManifestFile(JsonElement root, string propertyName)
+    {
+        if (!root.TryGetProperty(propertyName, out var value) || value.ValueKind != JsonValueKind.String)
+            return null;
+        var fileName = value.GetString();
+        if (string.IsNullOrWhiteSpace(fileName) || !string.Equals(fileName, Path.GetFileName(fileName), StringComparison.Ordinal))
+            return null;
+        return Path.Combine(_wallpapersFolder, fileName);
+    }
+
+    private static bool IsUsableManifestResource(string? path) =>
+        !string.IsNullOrWhiteSpace(path) && File.Exists(path) &&
+        IsCompleteWallpaperResource(path) && new FileInfo(path).Length > 0;
+
+    public string? GetCurrentWallpaperPath()
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var buffer = new StringBuilder(MaxPath);
+        return SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0) ? buffer.ToString() : null;
+    }
+
+    public string? GetOriginalBackupImagePath()
+    {
+        try
+        {
+            if (!File.Exists(_backupFile)) return null;
+            var backup = JsonSerializer.Deserialize<WallpaperBackup>(File.ReadAllText(_backupFile));
+            return !string.IsNullOrWhiteSpace(backup?.BackupImagePath) && File.Exists(backup.BackupImagePath)
+                ? backup.BackupImagePath
+                : !string.IsNullOrWhiteSpace(backup?.Path) && File.Exists(backup.Path) ? backup.Path : null;
+        }
+        catch { return null; }
+    }
+
+    public void PrepareForTransition() => CaptureOriginalIfNeeded();
+    public bool ApplyTransitionFrame(string path) => OperatingSystem.IsWindows() && File.Exists(path) && SetWallpaper(path);
+
     public bool ApplyLatest()
     {
         if (!OperatingSystem.IsWindows()) return false;
-        var image = Directory.EnumerateFiles(_wallpapersFolder).Where(IsSupportedImage)
-            .OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault();
+        var image = GetLatestWallpaperPath();
         if (image is null) { _logger.LogWarning("壁纸目录中没有图片：{Folder}", _wallpapersFolder); return false; }
         try
         {
@@ -84,8 +161,34 @@ public sealed class WallpaperController
         var temp = _backupFile + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(backup)); File.Move(temp, _backupFile, true);
     }
-    private static bool SetWallpaper(string path) =>
-        SystemParametersInfoSet(SpiSetDesktopWallpaper, 0, path, SpifUpdateIniFile | SpifSendChange);
+    private bool SetWallpaper(string path)
+    {
+        if (!SystemParametersInfoSet(SpiSetDesktopWallpaper, 0, path, SpifUpdateIniFile | SpifSendChange))
+        {
+            var error = Marshal.GetLastWin32Error();
+            _logger.LogError("SystemParametersInfo 设置桌面壁纸失败，Win32 错误码：{ErrorCode}", error);
+            return false;
+        }
+
+        // SPI_SUCCESS 仅表示调用被接受；再读取系统当前壁纸，确认目标路径已生效。
+        var buffer = new StringBuilder(MaxPath);
+        if (!SystemParametersInfoGet(SpiGetDesktopWallpaper, (uint)buffer.Capacity, buffer, 0))
+        {
+            _logger.LogWarning("壁纸设置调用已返回成功，但无法回读当前桌面壁纸。Win32 错误码：{ErrorCode}", Marshal.GetLastWin32Error());
+            return false;
+        }
+        var current = buffer.ToString();
+        var expected = string.IsNullOrWhiteSpace(path) ? string.Empty : Path.GetFullPath(path);
+        var actual = string.IsNullOrWhiteSpace(current) ? string.Empty : Path.GetFullPath(current);
+        if (!string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogError("壁纸设置调用已返回成功，但系统当前壁纸路径不匹配。目标：{Expected}；实际：{Actual}", expected, actual);
+            return false;
+        }
+        return true;
+    }
+    private static bool IsCompleteWallpaperResource(string path) =>
+        IsSupportedImage(path) && File.Exists(Path.ChangeExtension(path, ".source.json"));
     private static bool IsSupportedImage(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp";
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "SystemParametersInfoW")]

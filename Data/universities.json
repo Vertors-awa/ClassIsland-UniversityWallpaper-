@@ -1,0 +1,219 @@
+[
+  {
+    "Id": "pku",
+    "Name": "北京大学",
+    "Location": "北京",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.pku.edu.cn/"
+  },
+  {
+    "Id": "tsinghua",
+    "Name": "清华大学",
+    "Location": "北京",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.tsinghua.edu.cn/"
+  },
+  {
+    "Id": "ruc",
+    "Name": "中国人民大学",
+    "Location": "北京",
+    "Description": "人文社会科学与综合研究",
+    "Source": "https://www.ruc.edu.cn/"
+  },
+  {
+    "Id": "buaa",
+    "Name": "北京航空航天大学",
+    "Location": "北京",
+    "Description": "航空航天与工程技术",
+    "Source": "https://www.buaa.edu.cn/"
+  },
+  {
+    "Id": "bnu",
+    "Name": "北京师范大学",
+    "Location": "北京",
+    "Description": "教师教育与综合研究",
+    "Source": "https://www.bnu.edu.cn/"
+  },
+  {
+    "Id": "nankai",
+    "Name": "南开大学",
+    "Location": "天津",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.nankai.edu.cn/"
+  },
+  {
+    "Id": "tju",
+    "Name": "天津大学",
+    "Location": "天津",
+    "Description": "工科优势综合性大学",
+    "Source": "https://www.tju.edu.cn/"
+  },
+  {
+    "Id": "sjtu",
+    "Name": "上海交通大学",
+    "Location": "上海",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.sjtu.edu.cn/"
+  },
+  {
+    "Id": "fudan",
+    "Name": "复旦大学",
+    "Location": "上海",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.fudan.edu.cn/"
+  },
+  {
+    "Id": "tongji",
+    "Name": "同济大学",
+    "Location": "上海",
+    "Description": "建筑、土木与综合学科",
+    "Source": "https://www.tongji.edu.cn/"
+  },
+  {
+    "Id": "zju",
+    "Name": "浙江大学",
+    "Location": "浙江杭州",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.zju.edu.cn/"
+  },
+  {
+    "Id": "nju",
+    "Name": "南京大学",
+    "Location": "江苏南京",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.nju.edu.cn/"
+  },
+  {
+    "Id": "seu",
+    "Name": "东南大学",
+    "Location": "江苏南京",
+    "Description": "工科与建筑学优势高校",
+    "Source": "https://www.seu.edu.cn/"
+  },
+  {
+    "Id": "ustc",
+    "Name": "中国科学技术大学",
+    "Location": "安徽合肥",
+    "Description": "理学与前沿科学研究",
+    "Source": "https://www.ustc.edu.cn/"
+  },
+  {
+    "Id": "whu",
+    "Name": "武汉大学",
+    "Location": "湖北武汉",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.whu.edu.cn/"
+  },
+  {
+    "Id": "hust",
+    "Name": "华中科技大学",
+    "Location": "湖北武汉",
+    "Description": "工科、医学与综合研究",
+    "Source": "https://www.hust.edu.cn/"
+  },
+  {
+    "Id": "sysu",
+    "Name": "中山大学",
+    "Location": "广东广州",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.sysu.edu.cn/"
+  },
+  {
+    "Id": "scut",
+    "Name": "华南理工大学",
+    "Location": "广东广州",
+    "Description": "工科优势综合性大学",
+    "Source": "https://www.scut.edu.cn/"
+  },
+  {
+    "Id": "xmu",
+    "Name": "厦门大学",
+    "Location": "福建厦门",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.xmu.edu.cn/"
+  },
+  {
+    "Id": "szu",
+    "Name": "深圳大学",
+    "Location": "广东深圳",
+    "Description": "综合性大学",
+    "Source": "https://www.szu.edu.cn/"
+  },
+  {
+    "Id": "scu",
+    "Name": "四川大学",
+    "Location": "四川成都",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.scu.edu.cn/"
+  },
+  {
+    "Id": "uestc",
+    "Name": "电子科技大学",
+    "Location": "四川成都",
+    "Description": "电子信息领域优势高校",
+    "Source": "https://www.uestc.edu.cn/"
+  },
+  {
+    "Id": "cqu",
+    "Name": "重庆大学",
+    "Location": "重庆",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.cqu.edu.cn/"
+  },
+  {
+    "Id": "xjtu",
+    "Name": "西安交通大学",
+    "Location": "陕西西安",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.xjtu.edu.cn/"
+  },
+  {
+    "Id": "nwpu",
+    "Name": "西北工业大学",
+    "Location": "陕西西安",
+    "Description": "航空、航天与航海工程",
+    "Source": "https://www.nwpu.edu.cn/"
+  },
+  {
+    "Id": "hit",
+    "Name": "哈尔滨工业大学",
+    "Location": "黑龙江哈尔滨",
+    "Description": "工科优势研究型大学",
+    "Source": "https://www.hit.edu.cn/"
+  },
+  {
+    "Id": "dlut",
+    "Name": "大连理工大学",
+    "Location": "辽宁大连",
+    "Description": "工科优势综合性大学",
+    "Source": "https://www.dlut.edu.cn/"
+  },
+  {
+    "Id": "jlu",
+    "Name": "吉林大学",
+    "Location": "吉林长春",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.jlu.edu.cn/"
+  },
+  {
+    "Id": "sdu",
+    "Name": "山东大学",
+    "Location": "山东济南",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.sdu.edu.cn/"
+  },
+  {
+    "Id": "lzu",
+    "Name": "兰州大学",
+    "Location": "甘肃兰州",
+    "Description": "综合性研究型大学",
+    "Source": "https://www.lzu.edu.cn/"
+  },
+  {
+    "Id": "ynu",
+    "Name": "云南大学",
+    "Location": "云南昆明",
+    "Description": "综合性大学",
+    "Source": "https://www.ynu.edu.cn/"
+  }
+]

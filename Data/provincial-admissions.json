@@ -1,0 +1,188 @@
+[
+  {
+    "province": "北京",
+    "code": "beijing",
+    "homepage": "https://www.bjeea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "天津",
+    "code": "tianjin",
+    "homepage": "https://www.zhaokao.net/",
+    "enabled": true
+  },
+  {
+    "province": "河北",
+    "code": "hebei",
+    "homepage": "https://www.hebeea.edu.cn/",
+    "enabled": true
+  },
+  {
+    "province": "山西",
+    "code": "shanxi",
+    "homepage": "https://www.sxkszx.cn/",
+    "enabled": true
+  },
+  {
+    "province": "内蒙古",
+    "code": "neimenggu",
+    "homepage": "https://www.nm.zsks.cn/",
+    "enabled": true
+  },
+  {
+    "province": "辽宁",
+    "code": "liaoning",
+    "homepage": "https://www.lnzsks.com/",
+    "enabled": true
+  },
+  {
+    "province": "吉林",
+    "code": "jilin",
+    "homepage": "https://www.jleea.com.cn/",
+    "enabled": true
+  },
+  {
+    "province": "黑龙江",
+    "code": "heilongjiang",
+    "homepage": "https://www.lzk.hl.cn/",
+    "enabled": true
+  },
+  {
+    "province": "上海",
+    "code": "shanghai",
+    "homepage": "https://www.shmeea.edu.cn/",
+    "enabled": true
+  },
+  {
+    "province": "江苏",
+    "code": "jiangsu",
+    "homepage": "https://www.jseea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "浙江",
+    "code": "zhejiang",
+    "homepage": "https://www.zjzs.net/",
+    "enabled": true
+  },
+  {
+    "province": "安徽",
+    "code": "anhui",
+    "homepage": "https://www.ahzsks.cn/",
+    "enabled": true
+  },
+  {
+    "province": "福建",
+    "code": "fujian",
+    "homepage": "https://www.eeafj.cn/",
+    "enabled": true
+  },
+  {
+    "province": "江西",
+    "code": "jiangxi",
+    "homepage": "https://www.jxeea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "山东",
+    "code": "shandong",
+    "homepage": "https://www.sdzk.cn/",
+    "enabled": true
+  },
+  {
+    "province": "河南",
+    "code": "henan",
+    "homepage": "https://www.haeea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "湖北",
+    "code": "hubei",
+    "homepage": "https://www.hbea.edu.cn/",
+    "enabled": true
+  },
+  {
+    "province": "湖南",
+    "code": "hunan",
+    "homepage": "https://jyt.hunan.gov.cn/",
+    "enabled": true
+  },
+  {
+    "province": "广东",
+    "code": "guangdong",
+    "homepage": "https://eea.gd.gov.cn/",
+    "enabled": true
+  },
+  {
+    "province": "广西",
+    "code": "guangxi",
+    "homepage": "https://www.gxeea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "海南",
+    "code": "hainan",
+    "homepage": "https://ea.hainan.gov.cn/",
+    "enabled": true
+  },
+  {
+    "province": "重庆",
+    "code": "chongqing",
+    "homepage": "https://www.cqksy.cn/",
+    "enabled": true
+  },
+  {
+    "province": "四川",
+    "code": "sichuan",
+    "homepage": "https://www.sceea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "贵州",
+    "code": "guizhou",
+    "homepage": "https://zsksy.guizhou.gov.cn/",
+    "enabled": true
+  },
+  {
+    "province": "云南",
+    "code": "yunnan",
+    "homepage": "https://www.ynzs.cn/",
+    "enabled": true
+  },
+  {
+    "province": "西藏",
+    "code": "xizang",
+    "homepage": "https://zsks.edu.xizang.gov.cn/",
+    "enabled": true
+  },
+  {
+    "province": "陕西",
+    "code": "shaanxi",
+    "homepage": "https://www.sneea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "甘肃",
+    "code": "gansu",
+    "homepage": "https://www.ganseea.cn/",
+    "enabled": true
+  },
+  {
+    "province": "青海",
+    "code": "qinghai",
+    "homepage": "https://www.qhjyks.com/",
+    "enabled": true
+  },
+  {
+    "province": "宁夏",
+    "code": "ningxia",
+    "homepage": "https://www.nxjyks.cn/",
+    "enabled": true
+  },
+  {
+    "province": "新疆",
+    "code": "xinjiang",
+    "homepage": "https://www.xjzk.gov.cn/",
+    "enabled": true
+  }
+]

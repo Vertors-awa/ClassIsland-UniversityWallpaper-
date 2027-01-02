@@ -1,0 +1,1595 @@
+{
+  "schemaVersion": 1,
+  "description": "985/211 historic project membership from official Ministry of Education lists. University homepage URLs must be discovered from official admissions/university pages and verified before use.",
+  "updatedFrom": "Ministry of Education historical project lists; official image pages manually verified via official university domains",
+  "counts": {
+    "project985": 39,
+    "project211": 112,
+    "unique": 112
+  },
+  "universities": [
+    {
+      "id": "key-001",
+      "name": "北京大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-002",
+      "name": "中国人民大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-003",
+      "name": "清华大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.tsinghua.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.tsinghua.edu.cn/zjqh/xyfg.htm",
+        "https://www.sigs.tsinghua.edu.cn/7669/list.htm"
+      ]
+    },
+    {
+      "id": "key-004",
+      "name": "北京交通大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.bjtu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.bjtu.edu.cn/xxgk/xyfg/index.htm"
+      ]
+    },
+    {
+      "id": "key-005",
+      "name": "北京工业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-006",
+      "name": "北京航空航天大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.buaa.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://is.buaa.edu.cn/info/1058/2582.htm",
+        "https://gyy.buaa.edu.cn/info/1097/1555.htm"
+      ]
+    },
+    {
+      "id": "key-007",
+      "name": "北京理工大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.bit.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xyw.bit.edu.cn/jrmx/xyfg/index.htm"
+      ]
+    },
+    {
+      "id": "key-008",
+      "name": "北京科技大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.ustb.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.ustb.edu.cn/xxgk/xyfg/tp/index.htm",
+        "https://yx.ustb.edu.cn/zjbk/xyfj.htm"
+      ]
+    },
+    {
+      "id": "key-009",
+      "name": "北京化工大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-010",
+      "name": "北京邮电大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-011",
+      "name": "中国农业大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.cau.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xyh.cau.edu.cn/col/col17751/index.html"
+      ]
+    },
+    {
+      "id": "key-012",
+      "name": "北京林业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-013",
+      "name": "北京中医药大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.bucm.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xyh.bucm.edu.cn/xyh/article/1843"
+      ]
+    },
+    {
+      "id": "key-014",
+      "name": "北京师范大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.bnu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.bnu.edu.cn/xysh/xyfg/index.htm"
+      ]
+    },
+    {
+      "id": "key-015",
+      "name": "北京外国语大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-016",
+      "name": "中国传媒大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.cuc.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://gonghui.cuc.edu.cn/2020/0107/c1475a164890/page.htm",
+        "https://xiaoyou.cuc.edu.cn/_s205/main.psp"
+      ]
+    },
+    {
+      "id": "key-017",
+      "name": "中央财经大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.cufe.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://iec.cufe.edu.cn/zxgk/xyjg.htm"
+      ]
+    },
+    {
+      "id": "key-018",
+      "name": "对外经济贸易大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.uibe.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://hjc.uibe.edu.cn/tpxw/xyfg/index.htm"
+      ]
+    },
+    {
+      "id": "key-019",
+      "name": "北京体育大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-020",
+      "name": "中央音乐学院",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-021",
+      "name": "中央民族大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-022",
+      "name": "中国政法大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-023",
+      "name": "华北电力大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.ncepu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://goto.ncepu.edu.cn/index.htm"
+      ]
+    },
+    {
+      "id": "key-024",
+      "name": "南开大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.nankai.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-homepage-verified-image-page-pending",
+      "officialImagePages": []
+    },
+    {
+      "id": "key-025",
+      "name": "天津大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.tju.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.tju.edu.cn/xywh/xyfg.htm",
+        "https://zs.tju.edu.cn/ym21/zjtd/xyfj.htm"
+      ]
+    },
+    {
+      "id": "key-026",
+      "name": "天津医科大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-027",
+      "name": "河北工业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.hebut.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://zs.hebut.edu.cn/gaikuo/fengjing.html",
+        "https://chengjiao.hebut.edu.cn/xygk/xyfg/index.htm"
+      ]
+    },
+    {
+      "id": "key-028",
+      "name": "太原理工大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.tyut.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.tyut.edu.cn/xxgk1/xydl.htm",
+        "https://www.tyut.edu.cn/xxgk1/xydl/xyfg/1.htm"
+      ]
+    },
+    {
+      "id": "key-029",
+      "name": "内蒙古大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-030",
+      "name": "辽宁大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-031",
+      "name": "大连理工大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.dlut.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.dlut.edu.cn/xxgk/xyfg.htm",
+        "https://pjxqzwb.dlut.edu.cn/index/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-032",
+      "name": "东北大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.neu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.neu.edu.cn/info/1081/7841.htm"
+      ]
+    },
+    {
+      "id": "key-033",
+      "name": "大连海事大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.dlmu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.dlmu.edu.cn/old/info/1089/3001.htm",
+        "https://bkzs.dlmu.edu.cn/zjhd/hdyx/hdtp.htm"
+      ]
+    },
+    {
+      "id": "key-034",
+      "name": "吉林大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-035",
+      "name": "延边大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-036",
+      "name": "东北师范大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-037",
+      "name": "哈尔滨工业大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-038",
+      "name": "哈尔滨工程大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-039",
+      "name": "东北农业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-040",
+      "name": "东北林业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.nefu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.nefu.edu.cn/old/info/1019/9864.htm"
+      ]
+    },
+    {
+      "id": "key-041",
+      "name": "复旦大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.fudan.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://news.fudan.edu.cn/2019/0508/c252a96424/page.htm",
+        "https://news.fudan.edu.cn/2025/0811/c5a146416/page.htm"
+      ]
+    },
+    {
+      "id": "key-042",
+      "name": "同济大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-043",
+      "name": "上海交通大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-044",
+      "name": "华东理工大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-045",
+      "name": "东华大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-046",
+      "name": "华东师范大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-047",
+      "name": "上海外国语大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.shisu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://sisutraining.shisu.edu.cn/a4/05/c16538a173061/page.htm"
+      ]
+    },
+    {
+      "id": "key-048",
+      "name": "上海财经大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-049",
+      "name": "上海大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-050",
+      "name": "第二军医大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-051",
+      "name": "南京大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.nju.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://nh.nju.edu.cn/xysh/xyfg.htm",
+        "https://nh.nju.edu.cn/xysh/xyfg/2.htm",
+        "https://nh.nju.edu.cn/xysh/xyfg/3.htm",
+        "https://nh.nju.edu.cn/xysh/xyfg/4.htm",
+        "https://alumni.nju.edu.cn/2782/list.psp"
+      ]
+    },
+    {
+      "id": "key-052",
+      "name": "苏州大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.suda.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.suda.edu.cn/general_situation/xyfg.jsp"
+      ]
+    },
+    {
+      "id": "key-053",
+      "name": "东南大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.seu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://smse.seu.edu.cn/_t637/xyfg/listm.htm",
+        "https://gw.seu.edu.cn/2016/0704/c15711a163141/page.htm",
+        "https://splgwh.seu.edu.cn/xyfg/list.htm"
+      ]
+    },
+    {
+      "id": "key-054",
+      "name": "南京航空航天大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-055",
+      "name": "南京理工大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-056",
+      "name": "中国矿业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.cumt.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-homepage-verified-image-page-pending",
+      "officialImagePages": []
+    },
+    {
+      "id": "key-057",
+      "name": "河海大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.hhu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://czxq.hhu.edu.cn/xyfg/list2.htm"
+      ]
+    },
+    {
+      "id": "key-058",
+      "name": "江南大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-059",
+      "name": "南京农业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.njau.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://jjc.njau.edu.cn/info/1033/1084.htm",
+        "https://pkgwh.njau.edu.cn/index/xyfg.htm",
+        "https://newsadmin.njau.edu.cn/_s26/xyfg/list.psp"
+      ]
+    },
+    {
+      "id": "key-060",
+      "name": "中国药科大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.cpu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://jgdw.cpu.edu.cn/a8/46/c6084a174150/page.htm"
+      ]
+    },
+    {
+      "id": "key-061",
+      "name": "南京师范大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-062",
+      "name": "浙江大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.zju.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.zjucce.zju.edu.cn/zh-cn/xiaoyuanfengguang.html"
+      ]
+    },
+    {
+      "id": "key-063",
+      "name": "安徽大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.ahu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.ahu.edu.cn/_t15/yxad/listm.htm"
+      ]
+    },
+    {
+      "id": "key-064",
+      "name": "中国科学技术大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.ustc.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://lfo.ustc.edu.cn/info/1029/1408.htm"
+      ]
+    },
+    {
+      "id": "key-065",
+      "name": "合肥工业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.hfut.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://fchzhb.hfut.edu.cn/2209/list.htm"
+      ]
+    },
+    {
+      "id": "key-066",
+      "name": "厦门大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.xmu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.xmu.edu.cn/sdgl/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-067",
+      "name": "福州大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.fzu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://zsks.fzu.edu.cn/info/1006/1167.htm",
+        "https://news.fzu.edu.cn/info/1031/18456.htm",
+        "https://stuic.fzu.edu.cn/info/1053/1783.htm"
+      ]
+    },
+    {
+      "id": "key-068",
+      "name": "南昌大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-069",
+      "name": "山东大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.sdu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.istudy.sdu.edu.cn/gysd/xyfg.htm",
+        "https://www.suz.sdu.edu.cn/info/1043/1402.htm"
+      ]
+    },
+    {
+      "id": "key-070",
+      "name": "中国海洋大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-071",
+      "name": "中国石油大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-072",
+      "name": "郑州大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-073",
+      "name": "武汉大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-074",
+      "name": "华中科技大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-075",
+      "name": "中国地质大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-076",
+      "name": "武汉理工大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-077",
+      "name": "华中农业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.hzau.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xyh.hzau.edu.cn/info/1016/1190.htm"
+      ]
+    },
+    {
+      "id": "key-078",
+      "name": "华中师范大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-079",
+      "name": "中南财经政法大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-080",
+      "name": "湖南大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.hnu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://peixun.hnu.edu.cn/xyfg/2.htm"
+      ]
+    },
+    {
+      "id": "key-081",
+      "name": "中南大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.csu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://jjc.csu.edu.cn/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-082",
+      "name": "湖南师范大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.hunnu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.hunnu.edu.cn/info/1012/24568.htm",
+        "https://ggxy.hunnu.edu.cn/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-083",
+      "name": "国防科学技术大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-084",
+      "name": "中山大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.sysu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.sysu.edu.cn/zdkd1/xyfg1.htm"
+      ]
+    },
+    {
+      "id": "key-085",
+      "name": "暨南大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.jnu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://shsy.jnu.edu.cn/40943/list.htm",
+        "https://xxs.jnu.edu.cn/xyfg/list.htm"
+      ]
+    },
+    {
+      "id": "key-086",
+      "name": "华南理工大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-087",
+      "name": "华南师范大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.scnu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://yz.scnu.edu.cn/campusphoto/index.html"
+      ]
+    },
+    {
+      "id": "key-088",
+      "name": "广西大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.gxu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.gxu.edu.cn/info/1021/18800.htm"
+      ]
+    },
+    {
+      "id": "key-089",
+      "name": "海南大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-090",
+      "name": "四川大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.scu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://xcb.scu.edu.cn/xczy/xyfj/1.htm"
+      ]
+    },
+    {
+      "id": "key-091",
+      "name": "西南交通大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.swjtu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://swjtu.edu.cn/info/1782/143842.htm",
+        "https://swjtu.edu.cn/info/1782/143822.htm",
+        "https://swjtu.edu.cn/info/1782/157752.htm",
+        "https://swjtu.edu.cn/info/1782/157502.htm"
+      ]
+    },
+    {
+      "id": "key-092",
+      "name": "电子科技大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.uestc.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://alumni.uestc.edu.cn/xyzh/yx/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-093",
+      "name": "四川农业大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.sicau.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://zs.sicau.edu.cn/xxgk/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-094",
+      "name": "西南财经大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.swufe.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.swufe.edu.cn/info/1007/35732.htm"
+      ]
+    },
+    {
+      "id": "key-095",
+      "name": "重庆大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-096",
+      "name": "西南大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.swu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://sce.swu.edu.cn/info/1068/2562.htm",
+        "https://law.swu.edu.cn/rcpy/jxjy2/gbpx/hqbz/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-097",
+      "name": "贵州大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.gzu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://tci.gzu.edu.cn/tbtp/list.htm",
+        "https://dpo.gzu.edu.cn/1301/list.htm"
+      ]
+    },
+    {
+      "id": "key-098",
+      "name": "云南大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-099",
+      "name": "西藏大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-100",
+      "name": "西北大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.nwu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.nwu.edu.cn/xdsh/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-101",
+      "name": "西安交通大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.xjtu.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.xjtu.edu.cn/xxfw/xyfw.htm"
+      ]
+    },
+    {
+      "id": "key-102",
+      "name": "西北工业大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-103",
+      "name": "西安电子科技大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.xidian.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://www.xidian.edu.cn/xxgk/xydy/xyfj/7.htm",
+        "https://news.xidian.edu.cn/xyfm.htm"
+      ]
+    },
+    {
+      "id": "key-104",
+      "name": "长安大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": "https://www.chd.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://hello.chd.edu.cn/mlxy/xyfg.htm"
+      ]
+    },
+    {
+      "id": "key-105",
+      "name": "西北农林科技大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": "https://www.nwsuaf.edu.cn/",
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "official-image-pages-found",
+      "officialImagePages": [
+        "https://zhshw.nwsuaf.edu.cn/xnwt/30143ed21b714231a91d792687a53c9d.htm"
+      ]
+    },
+    {
+      "id": "key-106",
+      "name": "陕西师范大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-107",
+      "name": "第四军医大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-108",
+      "name": "兰州大学",
+      "projects": [
+        "985",
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200612/t20061206_128833.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-109",
+      "name": "青海大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-110",
+      "name": "宁夏大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-111",
+      "name": "新疆大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    },
+    {
+      "id": "key-112",
+      "name": "石河子大学",
+      "projects": [
+        "211"
+      ],
+      "officialListSource": "https://www.moe.gov.cn/srcsite/A22/s7065/200512/t20051223_82762.html",
+      "officialHomepage": null,
+      "profilePage": null,
+      "province": null,
+      "discoveryStatus": "pending"
+    }
+  ],
+  "imagePageDiscovery": {
+    "checkedAt": "2027-01-01",
+    "checkedUniversities": 112,
+    "withOfficialImagePages": 54,
+    "withVerifiedHomepage": 56,
+    "policy": "Only verified university sites and their official subdomains; campus-image candidates still require runtime relevance, resolution, safe-download and local-use policy checks."
+  }
+}

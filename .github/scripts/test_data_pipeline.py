@@ -1,0 +1,117 @@
+import hashlib, importlib.util, json, pathlib, tempfile, unittest, zipfile
+ROOT=pathlib.Path(__file__).resolve().parents[2]
+
+def load_module(path, name):
+    spec=importlib.util.spec_from_file_location(name, path)
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+class CatalogTests(unittest.TestCase):
+    def test_key_university_count(self):
+        data=json.loads((ROOT/'Data/key-universities.json').read_text(encoding='utf-8'))
+        self.assertEqual(112,len(data['universities']))
+        self.assertEqual(112,len({x['id'] for x in data['universities']}))
+
+    def test_filter_and_source_coverage(self):
+        source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        for keyword in ('二维码','校徽','校标','logo','Public domain','CC BY-SA','pytesseract','PROMO =','qualityScore','filterVersion'):
+            self.assertIn(keyword,source)
+        for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates'):
+            self.assertIn(source_name,source)
+        self.assertIn('"personalUseCatalog"',source)
+        self.assertIn('validate_existing_image',source)
+        self.assertIn('+12',source)
+        self.assertIn('validate_public_url',source)
+        self.assertIn('address.is_global',source)
+        self.assertIn('max_workers=8',source)
+        self.assertIn('max_workers=4',source)
+        self.assertIn('collage',source)
+        campus=(ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8')
+        self.assertIn('EnablePersonalUseOfficialImages',campus)
+        self.assertIn('? FindMonoRollImagesAsync',campus)
+
+    def test_plugin_has_no_bundled_model_runtime(self):
+        project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
+        transition=(ROOT/'Services/WallpaperTransitionService.cs').read_text(encoding='utf-8')
+        self.assertNotIn('Microsoft.ML.OnnxRuntime',project)
+        self.assertNotIn('u2netp.onnx',project)
+        self.assertNotIn('InferenceSession',transition)
+        self.assertIn('.subject.png',transition)
+        self.assertIn('CreateFinalWallpaperPath',transition)
+        self.assertIn('previousTextLayers',transition)
+        self.assertIn('14 * (1 - titleOpacity)',transition)
+        self.assertIn('16 * (1 - descriptionOpacity)',transition)
+        self.assertIn('glassBackground = CreateBlurred',transition)
+        self.assertIn('CopyImageForWallpaper', (ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8'))
+        self.assertIn('GetActiveFullDescription', (ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8'))
+        self.assertIn('查看当前高校完整介绍', (ROOT/'Views/SettingsPage.cs').read_text(encoding='utf-8'))
+        settings=(ROOT/'Views/SettingsPage.cs').read_text(encoding='utf-8')
+        self.assertIn('layoutCombo.SelectedIndex = 3',settings)
+        self.assertIn('Canvas.SetLeft(previewPanel',settings)
+
+    def test_incremental_client_contract(self):
+        service=(ROOT/'Services/PublishedResourceService.cs').read_text(encoding='utf-8')
+        self.assertIn('packageSha256',service)
+        self.assertIn('SHA256.HashData',service)
+        self.assertIn('packageAsset',service)
+        self.assertIn('EnsureSchoolPackageAsync',service)
+
+    def test_release_packaging_hashes_each_school(self):
+        module=load_module(ROOT/'.github/scripts/package_release.py','package_release_test')
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp)
+            stage=root/'wallpaper-data/staging'
+            school_dir=root/'wallpaper-data/universities/u1'
+            images=school_dir/'images'
+            images.mkdir(parents=True)
+            stage.mkdir(parents=True)
+            image=images/'image-a.jpg'; image.write_bytes(b'fake-jpeg-data')
+            description=school_dir/'description.json'; description.write_text('{"concise":"简介","full":"完整介绍"}',encoding='utf-8')
+            metadata=school_dir/'metadata.json'; metadata.write_text('{}',encoding='utf-8')
+            index={"schemaVersion":1,"generatedAt":1,"universityCount":1,"universities":[{
+                "id":"u1","name":"测试大学","description":"wallpaper-data/universities/u1/description.json",
+                "images":[{"id":"image-a","file":"wallpaper-data/universities/u1/images/image-a.jpg","sha256":"a"*64}]
+            }],"personalUseCatalog":[{"id":"u1","name":"测试大学","candidates":[
+                {"title":"来源图片","url":"https://origin.example/image.jpg","page":"https://origin.example/campus","license":"undocumented","redistributable":False}
+            ]}]}
+            (stage/'index.json').write_text(json.dumps(index),encoding='utf-8')
+            module.ROOT=root; module.STAGE=stage; module.RELEASE=root/'release'; module.SCHOOLS=module.RELEASE/'schools'
+            module.main()
+            result=json.loads((module.RELEASE/'index.json').read_text(encoding='utf-8'))
+            school=result['universities'][0]
+            archive=module.SCHOOLS/school['packageAsset']
+            self.assertTrue((module.RELEASE/'special-index.json').is_file())
+            public_index=json.loads((module.RELEASE/'index.json').read_text(encoding='utf-8'))
+            self.assertNotIn('personalUseCatalog',public_index)
+            special_index=json.loads((module.RELEASE/'special-index.json').read_text(encoding='utf-8'))
+            self.assertEqual(1,special_index['schemaVersion'])
+            self.assertEqual('https://origin.example/image.jpg',special_index['universities'][0]['candidates'][0]['url'])
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),school['packageSha256'])
+            self.assertEqual(archive.stat().st_size,school['packageSizeBytes'])
+            with zipfile.ZipFile(archive) as zf:
+                self.assertIn('images/image-a.jpg',zf.namelist())
+                self.assertIn('description.json',zf.namelist())
+                self.assertNotIn('metadata.json',zf.namelist())
+            (stage/'previous-index.json').write_text(json.dumps(result),encoding='utf-8')
+            module.main()
+            self.assertEqual('',(module.RELEASE/'changed-assets.txt').read_text(encoding='utf-8'))
+            self.assertFalse(archive.exists())
+
+    def test_pipeline_contract(self):
+        collect=(ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
+        process=(ROOT/'.github/workflows/process-subjects.yml').read_text(encoding='utf-8')
+        self.assertIn('workflow_dispatch',collect)
+        self.assertIn('restore_previous_release.py',collect)
+        self.assertIn('workflow_run',process)
+        self.assertIn('package_release.py',process)
+        self.assertIn('wallpaper-data-latest',process)
+        self.assertIn('wallpaper-data-special-latest',process)
+        service=(ROOT/'Services/PublishedResourceService.cs').read_text(encoding='utf-8')
+        self.assertIn('RefreshSpecialIndexNowAsync',service)
+        self.assertIn('SpecialResourceDisclaimerAccepted', (ROOT/'Services/PluginSettings.cs').read_text(encoding='utf-8'))
+        page=(ROOT/'Views/SettingsPage.cs').read_text(encoding='utf-8')
+        self.assertIn('ShowSpecialResourceDisclaimerAsync',page)
+        self.assertIn('同意并继续',page)
+
+if __name__=='__main__': unittest.main()

@@ -1,0 +1,79 @@
+name: Process subject layers and publish data
+on:
+  workflow_run:
+    workflows: ["Collect and screen university data"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  process:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download collected staging artifact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: university-wallpaper-staging
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: wallpaper-data
+      - name: Restore previous resources for manual run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p previous
+          gh release download wallpaper-data-latest --dir previous || true
+          python .github/scripts/restore_previous_release.py previous previous/unpacked
+      - name: Run collector for manual processing
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
+          pip install requests beautifulsoup4 pillow opencv-python-headless pytesseract
+          python .github/scripts/collect_university_data.py --previous-dir previous/unpacked
+      - name: Install CPU subject segmentation
+        run: pip install pillow rembg[cpu]==2.0.67 pytesseract
+      - name: Generate subject layers
+        run: python .github/scripts/process_subject_layers.py
+      - name: Validate complete package
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          d=json.load(open('wallpaper-data/staging/index.json',encoding='utf-8'))
+          ok=0
+          for school in d['universities']:
+            assert 1 <= len(school['images']) <= 10
+            for item in school['images']:
+              assert pathlib.Path(item['file']).is_file()
+              if item.get('subjectFile'): assert pathlib.Path(item['subjectFile']).is_file()
+              ok+=1
+          assert ok > 0
+          print('Validated', ok, 'images across', len(d['universities']), 'schools')
+          PY
+      - name: Assemble per-university incremental release assets
+        run: python .github/scripts/package_release.py
+      - name: Publish latest complete resource release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view wallpaper-data-latest >/dev/null 2>&1; then
+            gh release upload wallpaper-data-latest release/index.json release/diagnostics.json --clobber
+            while IFS= read -r asset; do
+              [ -z "$asset" ] || gh release upload wallpaper-data-latest "release/schools/$asset" --clobber
+            done < release/changed-assets.txt
+          else
+            gh release create wallpaper-data-latest release/index.json release/diagnostics.json release/schools/*.zip --title "University Wallpaper Data (latest)" --notes "Incremental per-university archives; the index includes package SHA-256 and size."
+          fi
+          if gh release view wallpaper-data-special-latest >/dev/null 2>&1; then
+            gh release upload wallpaper-data-special-latest release/special-index.json --clobber
+          else
+            gh release create wallpaper-data-special-latest release/special-index.json --title "University Wallpaper Special Source Index (latest)" --notes "Index metadata only. It contains source references, not unlicensed image files. Users must explicitly accept the in-plugin disclaimer before fetching this index."
+          fi

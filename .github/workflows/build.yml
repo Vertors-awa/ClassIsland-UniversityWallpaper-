@@ -12,6 +12,13 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate data pipeline scripts
+        run: |
+          python -m compileall -q .github/scripts
+          python .github/scripts/test_data_pipeline.py
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 8.0.x
@@ -41,8 +48,16 @@ jobs:
           if (-not (Test-Path $deps)) { throw "Plugin deps.json is required by AssemblyDependencyResolver." }
           Copy-Item $dll.FullName (Join-Path $stage "ClassIsland.UniversityWallpaper.dll") -Force
           Copy-Item $deps (Join-Path $stage "ClassIsland.UniversityWallpaper.deps.json") -Force
+          $zxingManaged = Get-ChildItem -Path $dll.DirectoryName -Filter "zxing.dll" -Recurse | Select-Object -First 1
+          if (-not $zxingManaged) { throw "zxing.dll is required for QR-code rejection." }
+          Copy-Item $zxingManaged.FullName (Join-Path $stage "zxing.dll") -Force
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "Data") | Out-Null
           Copy-Item .\manifest.yml (Join-Path $stage "manifest.yml") -Force
           Copy-Item .\README.md (Join-Path $stage "README.md") -Force
+          Copy-Item .\Data\universities.json (Join-Path $stage "Data\universities.json") -Force
+          Copy-Item .\Data\provincial-admissions.json (Join-Path $stage "Data\provincial-admissions.json") -Force
+          Copy-Item .\Data\key-universities.json (Join-Path $stage "Data\key-universities.json") -Force
+          Copy-Item .\Data\remote-config.json (Join-Path $stage "Data\remote-config.json") -Force
           Compress-Archive -Path (Join-Path $stage "*") -DestinationPath (Join-Path $out "ClassIsland.UniversityWallpaper.cipx") -Force
       - name: Verify cipx package
         shell: pwsh
@@ -52,11 +67,15 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
           try {
             $names = @($zip.Entries | ForEach-Object FullName)
-            foreach ($required in @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "README.md")) {
-              if ($names -notcontains $required) { throw "$required missing from cipx." }
+            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "zxing.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json")
+            foreach ($entry in $required) {
+              if ($names -notcontains $entry) { throw "$entry missing from cipx." }
             }
-            if ($names.Count -ne 4) { throw "Unexpected dependency or runtime files in lean package: $($names -join ', ')" }
-            Write-Host "Verified lean cipx: $($package.Length) bytes"
+            $allowed = @($required) + @("Data/")
+            $unexpected = @($names | Where-Object { $_ -notin $allowed })
+            if ($unexpected.Count -gt 0) { throw "Unexpected dependency or runtime files in lean package: $($unexpected -join ', ')" }
+            if ($names | Where-Object { $_ -match "onnx|u2net|System.Numerics.Tensors|runtimes/" }) { throw "Obsolete segmentation model runtime payload remains in cipx." }
+          Write-Host "Verified lean cipx: $($package.Length) bytes"
           } finally { $zip.Dispose() }
       - uses: actions/upload-artifact@v4
         with:
