@@ -21,15 +21,18 @@ VISION_MODEL_STATE = {"model": None, "processor": None, "error": None}
 VISION_AUDIT_LOCK = threading.Lock()
 VISION_AUDIT_COUNTS = {"pass": 0, "reject": 0, "review": 0, "error": 0}
 VISION_AUDIT_RECORDS = []
+# Keep prompts visually specific and concise; longer prose prompts were weakly grounded
+# for many ordinary outdoor campus photographs in the first sample audit.
+VISION_PROMPT_VERSION = "campus-v2"
 VISION_LABELS = [
-    "a wide scenic photograph of a real university campus with academic buildings, trees and open grounds",
-    "a close-up photograph of a campus signboard, nameplate, building plaque or directory sign",
-    "a photograph dominated by a banner, advertisement, event poster or recruitment poster",
-    "a photograph dominated by people, a crowd, a group portrait or a single person's face",
-    "a photograph of an indoor hallway, corridor, room or classroom",
-    "a photograph of a campus landscape, garden, lake, courtyard or tree-lined walkway",
-    "a photograph of a non-campus scene unrelated to a university",
-    "a screenshot, collage, logo, emblem, QR code or graphic design",
+    "an outdoor photograph of a university campus with academic buildings and grounds",
+    "a close-up photograph of a university campus sign or building nameplate",
+    "an advertisement, event poster, recruitment poster or promotional banner",
+    "people, a crowd, a group portrait or a face as the main subject",
+    "an indoor room, hallway, corridor or classroom",
+    "a university campus landscape with trees, a garden, lake, courtyard or walkway",
+    "a landscape or building unrelated to a university campus",
+    "a screenshot, map, collage, logo, emblem, QR code or graphic design",
 ]
 
 def classify_vision_scores(scores):
@@ -84,7 +87,7 @@ def inspect_with_vision_model(image):
     verdict, reason = classify_vision_scores(scores)
     with VISION_AUDIT_LOCK:
         VISION_AUDIT_COUNTS[verdict] = VISION_AUDIT_COUNTS.get(verdict, 0) + 1
-    return verdict, reason, [round(float(value), 4) for value in scores]
+    return verdict, reason, [round(float(value), 8) for value in scores]
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -400,8 +403,14 @@ def official_candidates(school):
             raise RuntimeError(f"official image page failed ({page}): {exc}") from exc
     return found
 
+# Canonical English names improve Commons/Openverse/Archive/LOC discovery.
+# Do not use "National Tsing Hua University": it is a different university in Taiwan.
 SCHOOL_SEARCH_ALIASES = {
+    "清华大学": ["Tsinghua University"],
+    "北京理工大学": ["Beijing Institute of Technology"],
+    "浙江大学": ["Zhejiang University"],
     "武汉大学": ["Wuhan University"],
+    "四川大学": ["Sichuan University"],
 }
 
 
@@ -950,7 +959,7 @@ def main():
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
         "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
         "imageSourceErrorsBySource":image_source_errors_by_source,
-        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"decisions":VISION_AUDIT_COUNTS},"visionAudit":VISION_AUDIT_RECORDS,
+        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"promptVersion":VISION_PROMPT_VERSION if VISION_MODEL_ENABLED else None,"decisions":VISION_AUDIT_COUNTS},"visionAudit":VISION_AUDIT_RECORDS,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
