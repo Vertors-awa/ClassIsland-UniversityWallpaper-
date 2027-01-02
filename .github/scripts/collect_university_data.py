@@ -113,6 +113,41 @@ def text_sources(school):
                 break
         except Exception as e:
             result["sources"].append({"type":"official-homepage","url":url,"error":str(e)[:240]})
+    # Use MediaWiki Action API rather than scraping rendered article HTML.
+    # Chinese Wikipedia is preferred; English Wikipedia is a supplementary fallback.
+    wiki_sources = [
+        ("zh-wikipedia", "https://zh.wikipedia.org/w/api.php", "https://zh.wikipedia.org/wiki/"),
+        ("en-wikipedia", "https://en.wikipedia.org/w/api.php", "https://en.wikipedia.org/wiki/"),
+    ]
+    for source_type, api, article_base in wiki_sources:
+        try:
+            search_params = {"action":"query","list":"search","srsearch":f'"{school["name"]}"',
+                             "srlimit":5,"format":"json"}
+            search_data = get(api + "?" + requests.compat.urlencode(search_params)).json()
+            hits = search_data.get("query",{}).get("search",[])
+            if not hits:
+                continue
+            hit = next((x for x in hits if x.get("title","").strip() == school["name"]),
+                       next((x for x in hits if school["name"] in x.get("title","")), None))
+            if not hit:
+                continue
+            title = hit["title"]
+            page_params = {"action":"query","prop":"extracts|info","exintro":1,"explaintext":1,
+                           "exsentences":8,"inprop":"url","titles":title,"format":"json"}
+            page_data = get(api + "?" + requests.compat.urlencode(page_params)).json()
+            pages = page_data.get("query",{}).get("pages",{})
+            page = next(iter(pages.values()), {})
+            summary = re.sub(r"\\s+", " ", page.get("extract","")).strip()
+            if not summary:
+                continue
+            result["full"] = (result["full"] + ("\\n\\n" if result["full"] else "") + summary).strip()
+            result["sources"].append({"type":source_type,"title":title,
+                "url":page.get("fullurl") or article_base + quote(title.replace(" ","_")),
+                "language":"zh" if source_type == "zh-wikipedia" else "en",
+                "fetchedAt":int(time.time())})
+            break
+        except Exception as e:
+            result["sources"].append({"type":source_type,"url":api,"error":str(e)[:240]})
     baike = "https://baike.baidu.com/item/" + quote(school["name"])
     try:
         soup = BeautifulSoup(get(baike).text, "html.parser")
@@ -120,11 +155,11 @@ def text_sources(school):
         summary = node.get_text(" ", strip=True) if node else ""
         page_title = soup.title.get_text(" ", strip=True) if soup.title else ""
         if summary and (not page_title or school["name"] in page_title):
-            result["full"] = (summary + ("\n\n" + result["full"] if result["full"] else "")).strip()
+            result["full"] = (summary + ("\\n\\n" + result["full"] if result["full"] else "")).strip()
             result["sources"].append({"type":"baidu-baike","url":baike,"fetchedAt":int(time.time())})
     except Exception as e:
         result["sources"].append({"type":"baidu-baike","url":baike,"error":str(e)[:240]})
-    clean = re.sub(r"\s+", "", result["full"])
+    clean = re.sub(r"\\s+", "", result["full"])
     result["concise"] = clean[:80]
     return result
 
@@ -410,7 +445,18 @@ def main():
         text_path=out/"description.json"; text_path.write_text(json.dumps(text,ensure_ascii=False,indent=2),"utf-8")
         (out/"metadata.json").write_text(json.dumps({"id":sid,"name":s["name"],"projects":s.get("projects",[]),
             "personalUseCandidates":personal,"imageCount":len(gallery)},ensure_ascii=False,indent=2),"utf-8")
-        diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),"downloadCandidates":len(fresh_candidates),
+        source_counts = {}
+        for candidate in candidates:
+            source_name = candidate.get("sourceType", "unknown")
+            source_counts[source_name] = source_counts.get(source_name, 0) + 1
+        text_errors = [{"source":x.get("type","text-source"),"error":x.get("error","")}
+                       for x in text.get("sources",[]) if x.get("error")]
+        diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),
+                            "candidateCountsBySource":source_counts,"downloadCandidates":len(fresh_candidates),
+                            "skippedDownloadCandidates":skipped_downloads,"qualifiedCount":len(gallery),
+                            "textSources":text["sources"],"textSourceErrors":text_errors,
+                            "sourceErrors":source_errors,"stageTimes":stage_times,
+                            "status":"ok" if gallery else "no-qualified-public-image"})
                             "skippedDownloadCandidates":skipped_downloads,"qualifiedCount":len(gallery),
                             "textSources":text["sources"],"sourceErrors":source_errors,"stageTimes":stage_times,
                             "status":"ok" if gallery else "no-qualified-public-image"})
@@ -447,9 +493,16 @@ def main():
         NETWORK_POOL = None
     index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records,"personalUseCatalog":personal_records}
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
+    all_text_errors = sum(len(x.get("textSourceErrors",[])) for x in diagnostics)
+    all_source_errors = sum(len(x.get("sourceErrors",[])) for x in diagnostics)
+    source_totals = {}
+    for school_result in diagnostics:
+        for source_name, count in school_result.get("candidateCountsBySource",{}).items():
+            source_totals[source_name] = source_totals.get(source_name,0) + count
     (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
-        "imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
+        "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
+        "candidateCountsBySource":source_totals,"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
