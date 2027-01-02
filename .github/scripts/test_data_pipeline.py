@@ -106,8 +106,21 @@ class CatalogTests(unittest.TestCase):
         module = load_collector_module()
         self.assertEqual(2.0, module.retry_after_seconds(""))
         self.assertEqual(3.0, module.retry_after_seconds("3"))
-        self.assertEqual(30.0, module.retry_after_seconds("300"))
+        self.assertEqual(300.0, module.retry_after_seconds("300"))
+        self.assertEqual(300.0, module.retry_after_seconds("900"))
         self.assertEqual(2.0, module.retry_after_seconds("not-a-date"))
+
+    def test_rate_limit_cooldown_is_shared_by_all_requests_to_a_host(self):
+        module = load_collector_module()
+        module.HOST_LAST_REQUEST.clear()
+        module.HOST_COOLDOWN_UNTIL.clear()
+        module.HOST_MIN_INTERVAL = 2.0
+        module.HOST_MIN_INTERVALS = {"commons.wikimedia.org": 5.0}
+        module.extend_host_cooldown("commons.wikimedia.org", 15.0, now=100.0)
+        self.assertEqual(15.0, module.host_wait_seconds("commons.wikimedia.org", now=100.0))
+        self.assertEqual(5.0, module.host_wait_seconds("commons.wikimedia.org", now=110.0))
+        self.assertEqual(0.0, module.host_wait_seconds("commons.wikimedia.org", now=115.0))
+        self.assertEqual(0.0, module.host_wait_seconds("api.example", now=100.0))
 
     def test_network_diagnostic_covers_two_runner_platforms_and_sources(self):
         workflow = (ROOT/'.github/workflows/diagnose-image-source-network.yml').read_text(encoding='utf-8')
