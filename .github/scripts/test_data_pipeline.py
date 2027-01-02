@@ -233,6 +233,8 @@ class CatalogTests(unittest.TestCase):
             'openverse':('def openverse_candidates(', '_MONOROLL_CACHE = None'),
             'monoroll':('def monoroll_candidates(', 'def quality_score('),
             'loc':('def loc_candidates(', 'def openverse_candidates('),
+            'cleveland-museum':('def cleveland_museum_candidates(', 'def art_institute_candidates('),
+            'art-institute':('def art_institute_candidates(', 'def monoroll_candidates('),
         }
         for name,(start,end) in functions.items():
             with self.subTest(source=name):
