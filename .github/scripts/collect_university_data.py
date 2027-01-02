@@ -14,15 +14,15 @@ from io import BytesIO
 
 # Optional zero-shot visual audit. It runs only in the collection workflow and is
 # deliberately not bundled into the ClassIsland plugin.
-VISION_MODEL_ID = "google/siglip-base-patch16-224"
+VISION_MODEL_ID = "MobileCLIP2-S0 (OpenCLIP; dfndr2b)"
 VISION_MODEL_ENABLED = os.environ.get("CAMPUS_VISION_MODEL", "0") == "1"
 VISION_MODEL_LOCK = threading.Lock()
-VISION_MODEL_STATE = {"model": None, "processor": None, "error": None}
+VISION_MODEL_STATE = {"model": None, "preprocess": None, "tokenizer": None, "text_features": None, "error": None}
 VISION_AUDIT_LOCK = threading.Lock()
 VISION_AUDIT_COUNTS = {"pass": 0, "reject": 0, "review": 0, "error": 0}
 VISION_AUDIT_RECORDS = []
 VISION_SWEEP_ENABLED = os.environ.get("CAMPUS_VISION_SWEEP", "0") == "1"
-VISION_SWEEP_FLOORS = (0.000005, 0.00001, 0.000025, 0.00005)
+VISION_SWEEP_FLOORS = (0.18, 0.22, 0.26, 0.30)
 VISION_SWEEP_COUNTS = {
     f"{floor:.8f}": {"pass": 0, "reject": 0, "review": 0}
     for floor in VISION_SWEEP_FLOORS
@@ -31,7 +31,7 @@ VISION_AUDIT_SECONDS = 0.0
 # Use broader, visually grounded descriptions so ordinary campus architecture and
 # outdoor scenery are recognized even when the image contains no readable university
 # name. Keep explicit exclusion classes for posters, portraits and non-photo graphics.
-VISION_PROMPT_VERSION = "campus-v3"
+VISION_PROMPT_VERSION = "campus-v4-mobileclip2"
 VISION_AUDIT_PROFILE = os.environ.get("CAMPUS_VISION_PROFILE", "strict").strip().lower()
 if VISION_AUDIT_PROFILE not in {"strict", "relaxed"}:
     raise ValueError(f"unsupported CAMPUS_VISION_PROFILE: {VISION_AUDIT_PROFILE}")
@@ -47,45 +47,31 @@ VISION_LABELS = [
 ]
 
 def classify_vision_scores(scores, campus_floor=None):
-    """Classify SigLIP scores using a strict production or relaxed sample profile.
-
-    SigLIP's sigmoid outputs in the previous five-school run were around 1e-6 to
-    1e-2, so the former 0.32/0.42 absolute thresholds were not calibrated to this
-    model/prompt pair and sent every candidate to review. The relaxed profile uses
-    a low campus floor plus a relative negative-class guard. It is enabled only for
-    isolated manual samples; scheduled production collection remains strict.
-    """
+    """Classify normalized MobileCLIP2 zero-shot probabilities."""
     if len(scores) != len(VISION_LABELS):
         return "review", "invalid-model-output"
     values = [float(value) for value in scores]
-    if any(not (0.0 <= value <= 1.0) for value in values):
+    if any(not (0.0 <= value <= 1.0 for value in values)):
+        return "review", "invalid-model-output"
+    total = sum(values)
+    if not (0.98 <= total <= 1.02):
         return "review", "invalid-model-output"
     campus = max(values[0], values[5])
     negative = {
-        "signage": values[1],
-        "poster_or_banner": values[2],
-        "people_or_portrait": values[3],
-        "indoor_scene": values[4],
-        "unrelated_scene": values[6],
-        "graphic_or_collage": values[7],
+        "signage": values[1], "poster_or_banner": values[2],
+        "people_or_portrait": values[3], "indoor_scene": values[4],
+        "unrelated_scene": values[6], "graphic_or_collage": values[7],
     }
     strongest_name, strongest = max(negative.items(), key=lambda item: item[1])
-    if VISION_AUDIT_PROFILE == "relaxed":
-        # Calibrated against the observed campus-v3 sample score range.
-        # Strong competing non-campus evidence still blocks automatic acceptance.
-        reject_floor = max(0.0005, campus * 2.0)
-        if strongest >= reject_floor:
-            return "reject", strongest_name
-        required_floor = 0.00005 if campus_floor is None else float(campus_floor)
-        if campus >= required_floor:
-            return "pass", "campus-scene-relaxed"
-        return "review", "below-relaxed-campus-floor"
-    if strongest >= 0.42 and strongest >= campus + 0.08:
+    if strongest_name == "graphic_or_collage" and strongest >= max(0.18, campus * 0.85):
         return "reject", strongest_name
-    if campus >= 0.32 and strongest < campus + 0.08:
-        return "pass", "campus-scene"
+    if strongest >= max(0.22, campus * 1.15):
+        return "reject", strongest_name
+    default_floor = 0.22 if VISION_AUDIT_PROFILE == "relaxed" else 0.30
+    required_floor = default_floor if campus_floor is None else float(campus_floor)
+    if campus >= required_floor and campus > strongest:
+        return "pass", "campus-scene-mobileclip2"
     return "review", "ambiguous-visual-content"
-
 
 def evaluate_vision_thresholds(scores):
     """Evaluate the same SigLIP output at several sample-only campus floors."""
@@ -102,42 +88,57 @@ def evaluate_vision_thresholds(scores):
 
 def load_vision_model():
     if VISION_MODEL_STATE["model"] is not None:
-        return VISION_MODEL_STATE["model"], VISION_MODEL_STATE["processor"]
+        return VISION_MODEL_STATE
     if VISION_MODEL_STATE["error"]:
         raise RuntimeError(VISION_MODEL_STATE["error"])
     with VISION_MODEL_LOCK:
         if VISION_MODEL_STATE["model"] is not None:
-            return VISION_MODEL_STATE["model"], VISION_MODEL_STATE["processor"]
+            return VISION_MODEL_STATE
         try:
             import torch
-            from transformers import AutoModel, AutoProcessor
-            processor = AutoProcessor.from_pretrained(VISION_MODEL_ID)
-            model = AutoModel.from_pretrained(VISION_MODEL_ID)
+            import open_clip
+            torch.set_num_threads(min(4, os.cpu_count() or 1))
+            model, _, preprocess = open_clip.create_model_and_transforms(
+                "MobileCLIP2-S0", pretrained="dfndr2b",
+                image_mean=(0, 0, 0), image_std=(1, 1, 1),
+            )
+            tokenizer = open_clip.get_tokenizer("MobileCLIP2-S0")
             model.eval()
-            VISION_MODEL_STATE.update({"model": model, "processor": processor})
-            return model, processor
+            with torch.inference_mode():
+                text_features = model.encode_text(tokenizer(VISION_LABELS))
+                text_features = text_features / text_features.norm(dim=-1, keepdim=True)
+            VISION_MODEL_STATE.update({
+                "model": model, "preprocess": preprocess,
+                "tokenizer": tokenizer, "text_features": text_features,
+            })
+            return VISION_MODEL_STATE
         except Exception as exc:
             VISION_MODEL_STATE["error"] = f"visual model unavailable: {type(exc).__name__}: {exc}"
             raise RuntimeError(VISION_MODEL_STATE["error"]) from exc
+
 
 def inspect_with_vision_model(image):
     if not VISION_MODEL_ENABLED:
         return "pass", "model-disabled", []
     import torch
-    model, processor = load_vision_model()
+    state = load_vision_model()
     with VISION_MODEL_LOCK, torch.inference_mode():
-        inputs = processor(text=VISION_LABELS, images=image, padding="max_length", return_tensors="pt")
-        outputs = model(**inputs)
-        scores = torch.sigmoid(outputs.logits_per_image)[0].cpu().tolist()
+        pixels = state["preprocess"](image.convert("RGB")).unsqueeze(0)
+        image_features = state["model"].encode_image(pixels)
+        image_features = image_features / image_features.norm(dim=-1, keepdim=True)
+        logits = 100.0 * image_features @ state["text_features"].T
+        scores = torch.softmax(logits, dim=-1)[0].cpu().tolist()
     verdict, reason = classify_vision_scores(scores)
     with VISION_AUDIT_LOCK:
         VISION_AUDIT_COUNTS[verdict] = VISION_AUDIT_COUNTS.get(verdict, 0) + 1
     return verdict, reason, [round(float(value), 8) for value in scores]
 
 
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
 BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot|拼图|collage|montage", re.I)
+NON_PHOTO = re.compile(r"地图|平面图|示意图|路线图|校区图|校园图|信息图|插画|效果图|渲染图|map|diagram|infographic|illustration|rendering|floor[-_ ]?plan|site[-_ ]?plan|campus[-_ ]?map", re.I)
 PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广告|招生简章|宣传片|promotion|promotional|admission", re.I)
 PERSON_OR_EVENT = re.compile(r"人像|肖像|合影|集体照|毕业照|军训|活动现场|活动照|人群|人物|crowd|portrait|group[-_ ]?photo|graduation|event|people|ceremony", re.I)
 WIKI_INSTITUTION = re.compile(r"大学|学院|高校|学校|university|college|institute", re.I)
@@ -353,7 +354,7 @@ def wiki_hit_is_relevant(school_name, hit):
 def image_metadata_allowed(title, description=""):
     """Metadata-only image relevance/person filter; does not inspect image pixels."""
     text = " ".join((title or "", description or ""))
-    return not BLOCK.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS_SCENE.search(text))
+    return not BLOCK.search(text) and not NON_PHOTO.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS_SCENE.search(text))
 
 
 MONOROLL_NON_CAMPUS_ENTITY = re.compile(
@@ -954,7 +955,7 @@ def main():
                 "model": VISION_MODEL_ID if VISION_MODEL_ENABLED else None,
                 "promptVersion": VISION_PROMPT_VERSION if VISION_MODEL_ENABLED else None,
                 "profile": VISION_AUDIT_PROFILE,
-                "decisionVersion": "campus-v3-thresholds-v3-sweep",
+                "decisionVersion": "campus-v4-mobileclip2-softmax",
                 "decisions": vision_counts,
                 "sweepEnabled": bool(COLLECTION_TEST_MODE and VISION_SWEEP_ENABLED and VISION_AUDIT_PROFILE == "relaxed"),
                 "thresholdSweepFloors": list(VISION_SWEEP_FLOORS) if COLLECTION_TEST_MODE and VISION_SWEEP_ENABLED else [],
