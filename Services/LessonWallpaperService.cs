@@ -149,6 +149,7 @@ public sealed class LessonWallpaperService : IHostedService
                 if (userInitiated) _settings.Data.InitialResourcePullCompleted = true;
                 _settings.Save();
                 _logger.LogInformation("已生成新的高校壁纸及配套介绍资源：{Path}", path);
+                _ = PrepareProfileQuietlyAsync(path);
                 var canShow = _settings.Data.AutomaticWallpaperEnabled &&
                               !_suppressUntilNextStateChange && !MustRestoreNow() &&
                               (_testMode || _lessons.CurrentState is TimeState.Breaking or TimeState.AfterSchool);
@@ -164,6 +165,19 @@ public sealed class LessonWallpaperService : IHostedService
         finally
         {
             _refreshLock.Release();
+        }
+    }
+
+    private async Task PrepareProfileQuietlyAsync(string path)
+    {
+        try
+        {
+            var result = await _transitions.PrepareWallpaperProfileAsync(path);
+            _logger.LogInformation("壁纸主体突出配置后台准备结果：{Result}", result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "壁纸主体突出配置后台生成失败；壁纸仍可使用普通淡化切换。");
         }
     }
 

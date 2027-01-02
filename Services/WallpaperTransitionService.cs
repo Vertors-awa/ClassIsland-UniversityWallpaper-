@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO.Compression;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -38,6 +39,8 @@ public sealed class WallpaperTransitionService
     private readonly ILogger _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _modelUpdateGate = new(1, 1);
+    private readonly object _profileSync = new();
+    private readonly string _profileFolder;
     private string _activeModelSha256 = LegacyModelSha256;
 
     public WallpaperTransitionService(PluginOptions options, ILogger<WallpaperTransitionService> logger)
@@ -45,9 +48,11 @@ public sealed class WallpaperTransitionService
         _modelPath = Path.Combine(options.ConfigFolder, "Models", "u2netp.onnx");
         _modelStatePath = Path.Combine(options.ConfigFolder, "Models", "u2netp.manifest.json");
         _frameFolder = Path.Combine(options.ConfigFolder, "Transitions");
+        _profileFolder = Path.Combine(options.ConfigFolder, "WallpaperProfiles");
         _logger = logger;
         Directory.CreateDirectory(Path.GetDirectoryName(_modelPath)!);
         Directory.CreateDirectory(_frameFolder);
+        Directory.CreateDirectory(_profileFolder);
         LoadModelState();
     }
 
@@ -100,7 +105,8 @@ public sealed class WallpaperTransitionService
             try
             {
                 var segmentationSource = reverse ? current : target;
-                var mask = CreateSubjectMask(segmentationSource, reverse ? currentPath : targetPath);
+                var segmentationPath = reverse ? currentPath : targetPath;
+                var mask = LoadOrCreateSubjectMask(segmentationSource, segmentationPath, force: false);
                 foreground = CreateForeground(segmentationSource, mask);
                 blurred = CreateBlurred(segmentationSource);
                 useLayered = true;
@@ -124,14 +130,18 @@ public sealed class WallpaperTransitionService
                     if (!reverse)
                     {
                         backgroundProgress = Ease(Math.Min(1, t / phase));
-                        foregroundOpacity = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
-                        frame = Compose(current, blurred, foreground, backgroundProgress, foregroundOpacity);
+                        var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
+                        foregroundOpacity = foregroundProgress;
+                        var foregroundScale = 1.035 - 0.035 * foregroundProgress;
+                        frame = Compose(current, blurred, foreground, backgroundProgress, foregroundOpacity, foregroundScale);
                     }
                     else
                     {
                         backgroundProgress = Ease(Math.Min(1, t / phase));
-                        foregroundOpacity = t <= phase ? 1 : 1 - Ease((t - phase) / (1 - phase));
-                        frame = Compose(blurred, target, foreground, backgroundProgress, foregroundOpacity);
+                        var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
+                        foregroundOpacity = 1 - foregroundProgress;
+                        var foregroundScale = 1.0 + 0.035 * foregroundProgress;
+                        frame = Compose(blurred, target, foreground, backgroundProgress, foregroundOpacity, foregroundScale);
                     }
                 }
                 else
@@ -172,6 +182,113 @@ public sealed class WallpaperTransitionService
         // Reverse transitions are recovered by LessonWallpaperService, which also
         // updates its state after the direct restore succeeds.
         return false;
+    }
+
+    public string GetModelStatus()
+    {
+        if (!File.Exists(_modelPath)) return "模型未部署：本地未找到 U²-NetP 模型文件。";
+        try
+        {
+            var info = new FileInfo(_modelPath);
+            if (info.Length <= 0 || info.Length > ModelMaxBytes) return $"模型不可用：文件大小异常（{info.Length} bytes）。";
+            var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(_modelPath))).ToLowerInvariant();
+            if (!hash.Equals(_activeModelSha256, StringComparison.OrdinalIgnoreCase))
+                return $"模型不可用：SHA-256 校验失败。当前 {hash[..12]}…，期望 {_activeModelSha256[..12]}…";
+            return $"模型已部署且文件校验通过：{info.Length:N0} bytes，SHA-256 {hash[..12]}…；尚需执行推理测试确认运行环境。";
+        }
+        catch (Exception ex) { return "模型状态检查失败：" + ex.GetType().Name + ": " + ex.Message; }
+    }
+
+    public async Task<string> PrepareWallpaperProfileAsync(string wallpaperPath, bool force = false, IProgress<string>? progress = null)
+    {
+        if (!File.Exists(wallpaperPath)) return "壁纸文件不存在，无法生成主体配置。";
+        progress?.Report("正在计算壁纸内容指纹…");
+        return await RunStaAsync(() =>
+        {
+            lock (_profileSync)
+            {
+                var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(wallpaperPath))).ToLowerInvariant();
+                var cachePath = Path.Combine(_profileFolder, hash + ".u2mask.gz");
+                if (!force && TryLoadMaskCache(cachePath, hash, out _)) return "已存在有效主体突出配置，跳过重复推理。";
+                if (!IsVerifiedLocalModel()) return "生成失败：模型尚未部署或文件校验未通过；壁纸仍可使用普通淡化切换。";
+                progress?.Report("正在解码壁纸并执行 U²-NetP 主体分割…");
+                var source = LoadBitmap(wallpaperPath);
+                var mask = CreateSubjectMask(source, wallpaperPath);
+                progress?.Report("主体蒙版已生成，正在写入本地配置缓存…");
+                SaveMaskCache(cachePath, hash, mask);
+                return $"主体突出配置生成成功：{source.PixelWidth}×{source.PixelHeight}，已保存并可供后续轮调复用。";
+            }
+        }).ConfigureAwait(false);
+    }
+
+    public bool HasValidWallpaperProfile(string wallpaperPath)
+    {
+        try
+        {
+            if (!File.Exists(wallpaperPath)) return false;
+            var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(wallpaperPath))).ToLowerInvariant();
+            return TryLoadMaskCache(Path.Combine(_profileFolder, hash + ".u2mask.gz"), hash, out _);
+        }
+        catch { return false; }
+    }
+
+    private float[] LoadOrCreateSubjectMask(BitmapSource source, string wallpaperPath, bool force)
+    {
+        lock (_profileSync)
+        {
+            var hash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(wallpaperPath))).ToLowerInvariant();
+            var cachePath = Path.Combine(_profileFolder, hash + ".u2mask.gz");
+            if (!force && TryLoadMaskCache(cachePath, hash, out var cached)) return cached;
+            var mask = CreateSubjectMask(source, wallpaperPath);
+            SaveMaskCache(cachePath, hash, mask);
+            return mask;
+        }
+    }
+
+    private bool TryLoadMaskCache(string path, string wallpaperHash, out float[] mask)
+    {
+        mask = Array.Empty<float>();
+        try
+        {
+            if (!File.Exists(path)) return false;
+            using var file = File.OpenRead(path);
+            using var gzip = new GZipStream(file, CompressionMode.Decompress);
+            using var reader = new BinaryReader(gzip);
+            if (reader.ReadString() != "U2MASK1" || reader.ReadString() != wallpaperHash) return false;
+            var generatedWithModelHash = reader.ReadString();
+            if (generatedWithModelHash.Length != 64 || generatedWithModelHash.Any(c => !Uri.IsHexDigit(c))) return false;
+            var count = reader.ReadInt32();
+            if (count != 320 * 320) return false;
+            var values = new float[count];
+            for (var i = 0; i < count; i++)
+            {
+                values[i] = reader.ReadSingle();
+                if (float.IsNaN(values[i]) || float.IsInfinity(values[i]) || values[i] < 0 || values[i] > 1) return false;
+            }
+            mask = values;
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private void SaveMaskCache(string path, string wallpaperHash, float[] mask)
+    {
+        var temporary = path + ".tmp";
+        try
+        {
+            using (var file = File.Create(temporary))
+            using (var gzip = new GZipStream(file, CompressionLevel.Optimal))
+            using (var writer = new BinaryWriter(gzip))
+            {
+                writer.Write("U2MASK1");
+                writer.Write(wallpaperHash);
+                writer.Write(_activeModelSha256);
+                writer.Write(mask.Length);
+                foreach (var value in mask) writer.Write(value);
+            }
+            File.Move(temporary, path, true);
+        }
+        finally { try { if (File.Exists(temporary)) File.Delete(temporary); } catch { } }
     }
 
     private float[] CreateSubjectMask(BitmapSource source, string wallpaperPath)
@@ -444,7 +561,7 @@ public sealed class WallpaperTransitionService
         return Resize(Resize(source, smallWidth, smallHeight), source.PixelWidth, source.PixelHeight);
     }
 
-    private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground, double backgroundProgress, double foregroundOpacity)
+    private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground, double backgroundProgress, double foregroundOpacity, double foregroundScale = 1.0)
     {
         const int width = 1920, height = 1080;
         var visual = new DrawingVisual();
@@ -458,7 +575,10 @@ public sealed class WallpaperTransitionService
             if (foreground is not null && foregroundOpacity > 0)
             {
                 dc.PushOpacity(foregroundOpacity);
-                dc.DrawImage(foreground, rect);
+                var scaledWidth = width * foregroundScale;
+                var scaledHeight = height * foregroundScale;
+                var foregroundRect = new Rect((width - scaledWidth) / 2, (height - scaledHeight) / 2, scaledWidth, scaledHeight);
+                dc.DrawImage(foreground, foregroundRect);
                 dc.Pop();
             }
         }
