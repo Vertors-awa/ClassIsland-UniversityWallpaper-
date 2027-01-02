@@ -125,7 +125,7 @@ def get(url, timeout=12, headers=None):
                 current = urljoin(current, location)
                 continue
             if response.status_code >= 400:
-                body = re.sub(r"(?i)(bearer\\s+)[^\\s\\\"']+", r"\\1[redacted]", response.text[:1000])
+                body = re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[redacted]", response.text[:1000])
                 details = {
                     "status": response.status_code,
                     "host": host,
