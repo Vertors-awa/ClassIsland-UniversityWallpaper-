@@ -311,8 +311,14 @@ def validate_existing_image(path, item):
     if not image_metadata_allowed(item.get("title", "")) or item.get("license") not in LICENSES: return False
     try:
         payload=path.read_bytes()
-        if item.get("sha256") and hashlib.sha256(payload).hexdigest()!=item["sha256"]: return False
-        if item.get("filterVersion")=="campus-filter-v3": return True
+        expected_sha=item.get("sha256")
+        actual_sha=hashlib.sha256(payload).hexdigest()
+        if expected_sha:
+            if not re.fullmatch(r"[0-9a-fA-F]{64}", str(expected_sha)): return False
+            if actual_sha.lower()!=str(expected_sha).lower(): return False
+        # Only images with a well-formed, matching digest may use the v3 fast path.
+        # Legacy/missing-digest images must pass the full image inspection again.
+        if item.get("filterVersion")=="campus-filter-v3" and expected_sha: return True
         image=Image.open(BytesIO(payload)); image.verify()
         image=Image.open(BytesIO(payload)); width,height=image.size
         if width<320 or height<180: return False
