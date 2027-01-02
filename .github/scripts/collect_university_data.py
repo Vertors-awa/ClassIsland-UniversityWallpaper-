@@ -16,6 +16,8 @@ BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest
 PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广告|招生简章|宣传片|promotion|promotional|admission", re.I)
 PERSON_OR_EVENT = re.compile(r"人像|肖像|合影|集体照|毕业照|军训|活动现场|活动照|人群|人物|crowd|portrait|group[-_ ]?photo|graduation|event|people|ceremony", re.I)
 WIKI_INSTITUTION = re.compile(r"大学|学院|高校|学校|university|college|institute", re.I)
+WIKI_UNRELATED = re.compile(r"校友|人物|校区列表|院系列表|出版社|出版集团|附属医院|医院|alumni|notable people|university press", re.I)
+CAMPUS_SCENE = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|校门|景观|风景|建筑|广场|庭院|湖|林荫道|campus|building|library|landscape|scenic|architecture|gate|courtyard|garden|quad|panorama", re.I)
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|校门|景观|风景|建筑|广场|庭院|湖|林荫道|campus|university|college|building|library|landscape|scenic|architecture|gate|courtyard|garden|quad", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
@@ -108,13 +110,13 @@ def wiki_hit_is_relevant(school_name, hit):
     if school_name not in title:
         return False
     context = title + " " + BeautifulSoup(hit.get("snippet", ""), "html.parser").get_text(" ", strip=True)
-    return bool(WIKI_INSTITUTION.search(context)) and not bool(re.search(r"校友|人物|校区列表|院系列表|alumni|notable people", title, re.I))
+    return bool(WIKI_INSTITUTION.search(context)) and not bool(WIKI_UNRELATED.search(title))
 
 
 def image_metadata_allowed(title, description=""):
     """Metadata-only image relevance/person filter; does not inspect image pixels."""
     text = " ".join((title or "", description or ""))
-    return not BLOCK.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS.search(text))
+    return not BLOCK.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS_SCENE.search(text))
 
 
 def text_sources(school):
