@@ -120,11 +120,21 @@ def image_metadata_allowed(title, description=""):
     return not BLOCK.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS_SCENE.search(text))
 
 
+MONOROLL_NON_CAMPUS_ENTITY = re.compile(
+    r"出版社|出版集团|校友会|校友组织|医院|附属医院|医学院附属|"
+    r"university press|academic press|publishing(?: group)?|alumni(?: association| network)?|hospital",
+    re.I,
+)
+
 def monoroll_matches_school(title, school_name):
-    """MonoRoll records must explicitly identify the target university; generic campus terms are insufficient."""
+    """Accept only campus-titled records for the target school, not related organizations."""
     normalized_title = re.sub(r"\s+", " ", (title or "").casefold()).strip()
     normalized_school = re.sub(r"\s+", " ", (school_name or "").casefold()).strip()
-    return bool(normalized_school) and normalized_school in normalized_title
+    if not normalized_school or normalized_school not in normalized_title:
+        return False
+    if MONOROLL_NON_CAMPUS_ENTITY.search(normalized_title):
+        return False
+    return True
 
 
 def text_sources(school):
@@ -427,7 +437,7 @@ def main():
                 retained["sourceSha256"]=retained.get("sourceSha256") or retained.get("sha256","")
                 retained["sha256"]=hashlib.sha256(local_file.read_bytes()).hexdigest()
                 retained["qualityScore"]=retained.get("qualityScore",quality_score(retained))
-                retained["filterVersion"]="campus-filter-v2"
+                retained["filterVersion"]="campus-filter-v3"
                 old_urls.add(retained.get("url",""))
                 for key in ("subjectFile","maskFile"):
                     if retained.get(key):
