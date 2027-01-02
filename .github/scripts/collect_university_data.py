@@ -244,22 +244,75 @@ def official_candidates(school):
     return found
 
 def commons_candidates(school):
-    query = f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people'
     api = "https://commons.wikimedia.org/w/api.php"
-    params = {"action":"query","format":"json","generator":"search","gsrsearch":query,"gsrnamespace":6,
-              "gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":2400}
-    data = get(api + "?" + requests.compat.urlencode(params)).json()
+    terms=[
+        f'"{school["name"]}" campus',
+        f'"{school["name"]}" 校园',
+        f'"{school["name"]}" university building',
+        f'"{school["name"]}" university landscape'
+    ]
     out=[]
-    for page in (data.get("query",{}).get("pages",{}) or {}).values():
-        info=(page.get("imageinfo") or [{}])[0]; meta=info.get("extmetadata",{})
-        title=page.get("title","")
-        if not image_metadata_allowed(title): continue
-        license_name=meta.get("LicenseShortName",{}).get("value","")
-        artist=BeautifulSoup(meta.get("Artist",{}).get("value",""),"html.parser").get_text(" ",strip=True)
+    seen=set()
+    for query in terms:
+        params={"action":"query","format":"json","generator":"search","gsrsearch":query,
+                "gsrnamespace":6,"gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata",
+                "iiurlwidth":2400}
+        data=get(api+"?"+requests.compat.urlencode(params)).json()
+        for page in (data.get("query",{}).get("pages",{}) or {}).values():
+            title=page.get("title","")
+            info=(page.get("imageinfo") or [{}])[0]
+            meta=info.get("extmetadata",{})
+            if title in seen or not image_metadata_allowed(title): continue
+            license_name=meta.get("LicenseShortName",{}).get("value","")
+            artist=BeautifulSoup(meta.get("Artist",{}).get("value",""),"html.parser").get_text(" ",strip=True)
+            if license_name not in LICENSES: continue
+            if license_name.startswith(("CC BY","CC BY-SA")) and not artist: continue
+            image_url=info.get("thumburl") or info.get("url")
+            if not image_url: continue
+            seen.add(title)
+            out.append({"title":title,"url":image_url,"page":info.get("descriptionurl"),
+                        "license":license_name,"licenseUrl":meta.get("LicenseUrl",{}).get("value",""),
+                        "artist":artist,"redistributable":True,"sourceType":"wikimedia-commons"})
+            if len(out)>=60: return out
+    return out
+
+def internet_archive_candidates(school):
+    api="https://archive.org/advancedsearch.php"
+    query=f'title:("{school["name"]}") AND (title:(campus OR university OR school) OR description:("{school["name"]}")) AND mediatype:("image")'
+    params={"q":query,"fl[]":["identifier","title","description"],"rows":30,"page":1,"output":"json"}
+    data=get(api+"?"+requests.compat.urlencode(params,doseq=True)).json()
+    out=[]
+    for item in data.get("response",{}).get("docs",[]):
+        identifier=item.get("identifier","")
+        if not identifier: continue
+        metadata=get(f"https://archive.org/metadata/{identifier}").json()
+        meta=metadata.get("metadata",{})
+        rights=str(meta.get("licenseurl") or meta.get("rights") or "").strip()
+        license_map={
+            "https://creativecommons.org/publicdomain/zero/1.0/":"CC0",
+            "http://creativecommons.org/publicdomain/zero/1.0/":"CC0",
+            "https://creativecommons.org/licenses/by/4.0/":"CC BY 4.0",
+            "https://creativecommons.org/licenses/by-sa/4.0/":"CC BY-SA 4.0",
+            "https://creativecommons.org/licenses/by/3.0/":"CC BY 3.0",
+            "https://creativecommons.org/licenses/by-sa/3.0/":"CC BY-SA 3.0",
+            "https://creativecommons.org/publicdomain/mark/1.0/":"Public domain"
+        }
+        license_name=license_map.get(rights,"")
         if license_name not in LICENSES: continue
-        if license_name.startswith(("CC BY","CC BY-SA")) and not artist: continue
-        out.append({"title":title,"url":info.get("thumburl") or info.get("url"),"page":info.get("descriptionurl"),
-                    "license":license_name,"licenseUrl":meta.get("LicenseUrl",{}).get("value",""),"artist":artist,"redistributable":True,"sourceType":"wikimedia-commons"})
+        creator=meta.get("creator","")
+        if isinstance(creator,list): creator=", ".join(str(x) for x in creator)
+        files=metadata.get("files",[])
+        for file in files:
+            name=file.get("name","")
+            if not re.search(r"\.(?:jpe?g|png|webp)$",name,re.I): continue
+            title=" ".join([str(item.get("title","")),str(item.get("description","")),name])
+            if not image_metadata_allowed(title): continue
+            out.append({"title":str(item.get("title") or name),
+                "url":f"https://archive.org/download/{identifier}/{requests.utils.quote(name)}",
+                "page":f"https://archive.org/details/{identifier}","license":license_name,
+                "licenseUrl":rights,"artist":str(creator),"redistributable":True,
+                "sourceType":"internet-archive"})
+            if len(out)>=30: return out
     return out
 
 _OPENVERSE_TOKEN = None
@@ -313,51 +366,6 @@ def openverse_candidates(school):
                     "artist":artist,"redistributable":True,"sourceType":"openverse"})
     return out
 
-def flickr_candidates(school):
-    api_key=os.environ.get("FLICKR_API_KEY","").strip()
-    if not api_key: return []
-    params={"method":"flickr.photos.search","api_key":api_key,"text":f'"{school["name"]}" campus university architecture',
-            "license":"4,5,9,10,11,12","content_type":1,"media":"photos","per_page":30,
-            "extras":"license,owner_name,url_l,url_o,o_width,o_height","format":"json","nojsoncallback":1}
-    data=get("https://www.flickr.com/services/rest/?"+requests.compat.urlencode(params)).json()
-    licenses={"4":"CC BY 2.0","5":"CC BY-SA 2.0","9":"CC0","10":"Public domain","11":"CC BY 4.0","12":"CC BY-SA 4.0"}
-    out=[]
-    for item in data.get("photos",{}).get("photo",[]):
-        title=item.get("title","")
-        if not image_metadata_allowed(title): continue
-        license_name=licenses.get(str(item.get("license","")),"")
-        image_url=item.get("url_o") or item.get("url_l")
-        if license_name not in LICENSES or not image_url: continue
-        if license_name.startswith(("CC BY","CC BY-SA")) and not item.get("ownername"): continue
-        photo_id=item.get("id",""); owner=item.get("owner","")
-        out.append({"title":title,"url":image_url,"page":f"https://www.flickr.com/photos/{owner}/{photo_id}/",
-                    "license":license_name,"licenseUrl":"https://www.flickr.com/creativecommons/",
-                    "artist":item.get("ownername",""),"redistributable":True,"sourceType":"flickr"})
-    return out
-
-def europeana_candidates(school):
-    api_key=os.environ.get("EUROPEANA_API_KEY","").strip()
-    if not api_key: return []
-    params={"wskey":api_key,"query":f'"{school["name"]}" campus university building',
-            "media":"true","thumbnail":"true","reusability":"open","rows":30,"profile":"standard"}
-    data=get("https://api.europeana.eu/record/v2/search.json?"+requests.compat.urlencode(params)).json()
-    allowed_rights={"http://creativecommons.org/publicdomain/zero/1.0/":"CC0",
-        "http://creativecommons.org/licenses/by/4.0/":"CC BY 4.0",
-        "http://creativecommons.org/licenses/by-sa/4.0/":"CC BY-SA 4.0",
-        "http://creativecommons.org/publicdomain/mark/1.0/":"Public domain"}
-    out=[]
-    for item in data.get("items",[]):
-        title=" ".join([item.get("title",[""])[0] if item.get("title") else "",
-                        item.get("dcDescription",[""])[0] if item.get("dcDescription") else ""])
-        if not image_metadata_allowed(title): continue
-        rights=(item.get("edmRights") or [""])[0]
-        license_name=allowed_rights.get(rights,"")
-        image_url=(item.get("edmIsShownBy") or item.get("edmPreview") or [""])[0]
-        if license_name not in LICENSES or not image_url: continue
-        out.append({"title":title,"url":image_url,"page":item.get("guid",""),
-                    "license":license_name,"licenseUrl":rights,"artist":"",
-                    "redistributable":True,"sourceType":"europeana"})
-    return out
 
 _MONOROLL_CACHE = None
 def monoroll_candidates(school):
@@ -514,7 +522,7 @@ def main():
         stage_times={}
         stage_started=time.monotonic()
         text_future=submit_network(text_sources,s)
-        source_functions=(official_candidates,commons_candidates,openverse_candidates,flickr_candidates,europeana_candidates,monoroll_candidates)
+        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,monoroll_candidates)
         source_futures=[submit_network(fn,s) for fn in source_functions]
         text=text_future.result()
         stage_times["text_seconds"]=round(time.monotonic()-stage_started,2)
@@ -534,8 +542,7 @@ def main():
             try:
                 source_items=future.result()
                 candidates.extend(source_items)
-                key_name="FLICKR_API_KEY" if fn.__name__=="flickr_candidates" else "EUROPEANA_API_KEY"
-                status="skipped-missing-api-key" if fn.__name__ in ("flickr_candidates","europeana_candidates") and not os.environ.get(key_name) else ("ok" if source_items else "empty")
+                status="ok" if source_items else "empty"
                 source_statuses.append({"source":fn.__name__,"status":status,"candidateCount":len(source_items)})
             except Exception as exc:
                 source_errors.append({"source":fn.__name__,"error":str(exc)[:500]})
