@@ -16,16 +16,21 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      CAMPUS_VISION_MODEL: "1"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      TOKENIZERS_PARALLELISM: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install collection dependencies
+      - name: Install collection and visual-model dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
-          pip install requests beautifulsoup4 pillow opencv-python-headless pytesseract
+          pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==4.49.0 requests beautifulsoup4 pillow opencv-python-headless pytesseract
       - name: Download last published data for scheduled full collection
         if: github.event_name == 'schedule'
         env:
