@@ -113,6 +113,10 @@ jobs:
           assert decisions.get('error', 0) == 0, decisions
           audit=diagnostics.get('visionAudit', [])
           assert all(item.get('verdict') in {'pass','reject','review'} for item in audit), audit
+          assert all(len(item.get('thresholdSweep', [])) == 4 for item in audit), 'incomplete threshold sweep'
+          quarantined=[item['quarantineFile'] for item in audit if item.get('quarantineFile')]
+          assert all(path.startswith('wallpaper-data-test/staging/vision-sweep/') and os.path.isfile(path) for path in quarantined), quarantined
+          assert all(not image.get('file', '').startswith('wallpaper-data-test/staging/vision-sweep/') for school in index['universities'] for image in school['images'])
           print('Sample validation passed:', len(expected), 'schools;', index['universityCount'], 'with qualified images')
           print('Per-school qualified images:', {x['name']:x['qualifiedCount'] for x in diagnostics['schools']})
           print('Vision audit decisions:', decisions, 'records:', len(audit))
