@@ -20,8 +20,10 @@ HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions da
 # Network I/O is globally bounded; CPU-heavy OCR/QR inspection is separately throttled.
 NETWORK_WORKERS = 512
 CPU_WORKERS = min(2, os.cpu_count() or 2)
+MAX_IMAGE_DOWNLOADS_PER_SCHOOL = 30
 NETWORK_POOL = None
 NETWORK_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
+NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
 CPU_PROCESSING = threading.Semaphore(CPU_WORKERS)
 
 def submit_network(fn, *args):
@@ -65,8 +67,10 @@ def get(url, timeout=20):
         session.trust_env=False
         session.headers.update(HEADERS)
         for _ in range(6):
-            validate_public_url(current)
-            response=session.get(current,timeout=(10,timeout),allow_redirects=False)
+            # Bound every outbound request, including DNS validation, across all stages.
+            with NETWORK_REQUEST_SLOTS:
+                validate_public_url(current)
+                response=session.get(current,timeout=(10,timeout),allow_redirects=False)
             if response.is_redirect:
                 location=response.headers.get("Location")
                 response.close()
@@ -321,7 +325,13 @@ def main():
         sid=s["id"]; started=time.monotonic()
         print(f"[school:start] {s['name']} ({sid})",flush=True)
         out=DATA/"universities"/sid; images=out/"images"; images.mkdir(parents=True,exist_ok=True)
-        text=text_sources(s)
+        stage_times={}
+        stage_started=time.monotonic()
+        text_future=submit_network(text_sources,s)
+        source_functions=(official_candidates,commons_candidates,openverse_candidates,monoroll_candidates)
+        source_futures=[submit_network(fn,s) for fn in source_functions]
+        text=text_future.result()
+        stage_times["text_seconds"]=round(time.monotonic()-stage_started,2)
         if previous_root:
             old_description=previous_root/"wallpaper-data"/"universities"/sid/"description.json"
             if old_description.is_file():
@@ -330,7 +340,15 @@ def main():
                     if cached.get("concise")==text.get("concise") and cached.get("full")==text.get("full"):
                         text=cached
                 except Exception: pass
-        candidates=official_candidates(s)+commons_candidates(s)+openverse_candidates(s)+monoroll_candidates(s)
+        source_started=time.monotonic()
+        candidates=[]
+        source_errors=[]
+        for fn,future in zip(source_functions,source_futures):
+            try:
+                candidates.extend(future.result())
+            except Exception as exc:
+                source_errors.append({"source":fn.__name__,"error":str(exc)[:240]})
+        stage_times["candidate_sources_seconds"]=round(time.monotonic()-source_started,2)
         old=previous.get(sid,{})
         old_images=old.get("images",[])
         selected={}
@@ -358,11 +376,24 @@ def main():
                             retained[key]=str(new_sidecar.relative_to(ROOT)).replace("\\","/")
                 selected[retained["id"]]=retained
         new_selected={}
-        fresh_candidates=[x for x in candidates if x.get("redistributable") and x.get("url") not in old_urls]
+        fresh_candidates=[]
+        seen_urls=set(old_urls)
+        for candidate in candidates:
+            url=candidate.get("url","")
+            if candidate.get("redistributable") and url and url not in seen_urls:
+                seen_urls.add(url)
+                fresh_candidates.append(candidate)
+        skipped_downloads=max(0,len(fresh_candidates)-MAX_IMAGE_DOWNLOADS_PER_SCHOOL)
+        fresh_candidates=fresh_candidates[:MAX_IMAGE_DOWNLOADS_PER_SCHOOL]
+        download_started=time.monotonic()
         futures=[submit_network(inspect_download,c,s,images) for c in fresh_candidates]
         for f in as_completed(futures):
+            try:
                 item=f.result()
                 if item and item["id"] not in selected: new_selected[item["id"]]=item
+            except Exception as exc:
+                source_errors.append({"source":"image-download","error":str(exc)[:240]})
+        stage_times["image_download_and_screen_seconds"]=round(time.monotonic()-download_started,2)
         gallery=sorted(selected.values(),key=lambda x:x.get("qualityScore",0),reverse=True)[:10]
         for item in sorted(new_selected.values(),key=lambda x:x.get("qualityScore",0),reverse=True):
             if len(gallery)<10:
@@ -379,8 +410,10 @@ def main():
         text_path=out/"description.json"; text_path.write_text(json.dumps(text,ensure_ascii=False,indent=2),"utf-8")
         (out/"metadata.json").write_text(json.dumps({"id":sid,"name":s["name"],"projects":s.get("projects",[]),
             "personalUseCandidates":personal,"imageCount":len(gallery)},ensure_ascii=False,indent=2),"utf-8")
-        diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),"qualifiedCount":len(gallery),
-                            "textSources":text["sources"],"status":"ok" if gallery else "no-qualified-public-image"})
+        diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),"downloadCandidates":len(fresh_candidates),
+                            "skippedDownloadCandidates":skipped_downloads,"qualifiedCount":len(gallery),
+                            "textSources":text["sources"],"sourceErrors":source_errors,"stageTimes":stage_times,
+                            "status":"ok" if gallery else "no-qualified-public-image"})
         with progress_lock:
             progress["completed"] += 1
             done=progress["completed"]
@@ -389,19 +422,34 @@ def main():
             records.append({"id":sid,"name":s["name"],"province":s.get("province") or "", "location":s.get("location") or "",
                             "projects":s.get("projects",[]),"officialHomepage":s.get("officialHomepage") or "", "description":"wallpaper-data/universities/"+sid+"/description.json",
                             "images":gallery})
-    # A single process-wide pool caps network/download work at 512 across all schools.
-    # The bounded semaphore also caps queued + running work; OCR/QR CPU work stays separately limited.
+    # A single process-wide pool handles parallel source lookups and image downloads.
+    # Request slots bound all outbound HTTP/DNS work; CPU OCR/QR remains separately throttled.
     global NETWORK_POOL
+    def safe_collect(school):
+        try:
+            collect(school)
+        except Exception as exc:
+            sid=school.get("id","")
+            with progress_lock:
+                progress["completed"] += 1
+                done=progress["completed"]
+            diagnostics.append({"id":sid,"name":school.get("name",""),"candidateCount":0,"downloadCandidates":0,
+                                "skippedDownloadCandidates":0,"qualifiedCount":0,"textSources":[],
+                                "sourceErrors":[{"source":"school-pipeline","error":str(exc)[:500]}],
+                                "stageTimes":{},"status":"failed"})
+            print(f"[school:failed] {done}/{len(schools)} {school.get('name','')} ({sid}) error={exc}",flush=True)
     with ThreadPoolExecutor(max_workers=NETWORK_WORKERS) as network_pool:
         NETWORK_POOL = network_pool
         with ThreadPoolExecutor(max_workers=6) as school_pool:
-            futures=[school_pool.submit(collect,school) for school in schools]
+            futures=[school_pool.submit(safe_collect,school) for school in schools]
             for future in as_completed(futures):
                 future.result()
         NETWORK_POOL = None
     index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records,"personalUseCatalog":personal_records}
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
     (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
+        "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
+        "imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
