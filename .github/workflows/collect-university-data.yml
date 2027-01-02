@@ -74,6 +74,7 @@ jobs:
           python .github/scripts/collect_university_data.py
           --school-ids "${{ inputs.school_ids || 'key-003,key-007,key-062,key-073,key-090' }}"
           --data-dir wallpaper-data-test
+          --test-mode
       - name: Collect all 112 universities
         if: github.event_name == 'schedule'
         run: python .github/scripts/collect_university_data.py --previous-dir previous/unpacked
