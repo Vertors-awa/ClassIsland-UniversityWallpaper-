@@ -222,7 +222,7 @@ def text_sources(school):
     if school.get("officialHomepage"): urls.append(school["officialHomepage"])
     for url in urls:
         try:
-            soup = BeautifulSoup(get(url).text, "html.parser")
+            soup = BeautifulSoup(get(url, timeout=30).text, "html.parser")
             meta = soup.find("meta", attrs={"name": re.compile("description", re.I)}) or soup.find("meta", attrs={"property": "og:description"})
             if meta and meta.get("content"):
                 result["full"] = meta["content"].strip()
@@ -287,7 +287,7 @@ def official_candidates(school):
     prohibited = ("禁止转载", "禁止下载", "未经许可不得使用", "不得转载", "禁止复制")
     for page in dict.fromkeys(urls):
         try:
-            soup = BeautifulSoup(get(page).text, "html.parser")
+            soup = BeautifulSoup(get(page, timeout=45).text, "html.parser")
             page_text = soup.get_text(" ", strip=True)
             if any(term in page_text for term in prohibited): continue
             for img in soup.find_all("img"):
