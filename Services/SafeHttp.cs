@@ -27,7 +27,7 @@ internal static class SafeHttp
     }
 
     public static async Task<byte[]> GetBytesAsync(string address, int maxBytes, CancellationToken ct,
-        bool requireImage, string? accept = null, TimeSpan? timeout = null)
+        bool requireImage, string? accept = null, TimeSpan? timeout = null, string? userAgent = null)
     {
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout ?? TimeSpan.FromSeconds(20));
@@ -39,6 +39,11 @@ internal static class SafeHttp
         {
             ValidateUri(uri);
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            if (!string.IsNullOrWhiteSpace(userAgent))
+            {
+                request.Headers.UserAgent.Clear();
+                request.Headers.UserAgent.ParseAdd(userAgent);
+            }
             if (!string.IsNullOrWhiteSpace(accept))
                 request.Headers.Accept.ParseAdd(accept);
 

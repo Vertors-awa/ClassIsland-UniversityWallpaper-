@@ -405,7 +405,8 @@ public sealed class CampusContentService
                 try
                 {
                     var bytes = await SafeHttp.GetBytesAsync(url, 3_000_000, token,
-                        requireImage: false, accept: "text/html,application/xhtml+xml", timeout: TimeSpan.FromSeconds(12));
+                        requireImage: false, accept: "text/html,application/xhtml+xml", timeout: TimeSpan.FromSeconds(12),
+                        userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
                     var html = DecodeOfficialPage(bytes);
                     var titleMatch = Regex.Match(html, @"<h1\b[^>]*>(?<title>.*?)</h1>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
                     var pageTitle = titleMatch.Success
@@ -1107,6 +1108,26 @@ public sealed class CampusContentService
                 var frame = BitmapFrame.Create(stream, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
                 if (frame.PixelWidth < 320 || frame.PixelHeight < 180)
                     throw new InvalidDataException($"图片分辨率过低：{frame.PixelWidth}×{frame.PixelHeight}；最低要求 320×180。");
+
+                try
+                {
+                    var scale = Math.Min(1.0, 1024.0 / Math.Max(frame.PixelWidth, frame.PixelHeight));
+                    BitmapSource scanSource = frame;
+                    if (scale < 1.0)
+                        scanSource = new TransformedBitmap(frame, new System.Windows.Media.ScaleTransform(scale, scale));
+                    var rgb = new FormatConvertedBitmap(scanSource, PixelFormats.Rgb24, null, 0);
+                    var pixels = new byte[rgb.PixelWidth * rgb.PixelHeight * 3];
+                    rgb.CopyPixels(pixels, rgb.PixelWidth * 3, 0);
+                    var qrReader = new ZXing.BarcodeReaderGeneric();
+                    qrReader.Options.PossibleFormats = new List<ZXing.BarcodeFormat> { ZXing.BarcodeFormat.QR_CODE };
+                    qrReader.Options.TryHarder = true;
+                    qrReader.Options.TryInverted = true;
+                    var qr = qrReader.Decode(pixels, rgb.PixelWidth, rgb.PixelHeight, ZXing.RGBLuminanceSource.BitmapFormat.RGB24);
+                    if (qr is not null)
+                        throw new InvalidDataException("图片内容检测到 QR 二维码，已拒绝该候选。");
+                }
+                catch (InvalidDataException) { throw; }
+                catch { /* A QR decoder failure must not invalidate an otherwise decodable photo. */ }
             }
             catch (Exception ex) { failure = ex; }
         });

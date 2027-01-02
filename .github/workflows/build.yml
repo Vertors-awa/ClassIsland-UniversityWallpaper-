@@ -47,6 +47,9 @@ jobs:
           $tensorManaged = Get-ChildItem -Path $dll.DirectoryName -Filter "System.Numerics.Tensors.dll" -Recurse | Select-Object -First 1
           if (-not $tensorManaged) { throw "System.Numerics.Tensors.dll is required by the segmentation tensor API." }
           Copy-Item $tensorManaged.FullName (Join-Path $stage "System.Numerics.Tensors.dll") -Force
+          $zxingManaged = Get-ChildItem -Path $dll.DirectoryName -Filter "zxing.dll" -Recurse | Select-Object -First 1
+          if (-not $zxingManaged) { throw "zxing.dll is required for local QR-code rejection." }
+          Copy-Item $zxingManaged.FullName (Join-Path $stage "zxing.dll") -Force
           $onnxNative = Get-ChildItem -Path $dll.DirectoryName -Filter "onnxruntime.dll" -Recurse | Where-Object { $_.FullName -match "[\\/]runtimes[\\/]win-x64[\\/]native[\\/]onnxruntime.dll$" } | Select-Object -First 1
           if (-not $onnxNative) { throw "ONNX Runtime win-x64 native library is missing." }
           $nativeStage = Join-Path $stage "runtimes\\win-x64\\native"
@@ -69,7 +72,7 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
           try {
             $names = @($zip.Entries | ForEach-Object FullName)
-            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "Microsoft.ML.OnnxRuntime.dll", "System.Numerics.Tensors.dll", "runtimes/win-x64/native/onnxruntime.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json", "Data/Models/u2netp.onnx")
+            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "Microsoft.ML.OnnxRuntime.dll", "System.Numerics.Tensors.dll", "zxing.dll", "runtimes/win-x64/native/onnxruntime.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json", "Data/Models/u2netp.onnx")
             foreach ($entry in $required) {
               if ($names -notcontains $entry) { throw "$entry missing from cipx." }
             }
