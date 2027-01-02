@@ -78,6 +78,12 @@ class CatalogTests(unittest.TestCase):
         school='清华大学'
         self.assertTrue(module.wiki_hit_is_relevant(school, {'title':'清华大学'}))
         self.assertTrue(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学（中国高等学校）','snippet':'清华大学是一所综合性大学。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学历史','snippet':'相关历史沿革资料。'
+        }))
+        self.assertTrue(module.wiki_hit_is_relevant(school, {
             'title':'清华大学','snippet':'清华大学是中国的一所高等学校。'
         }))
         self.assertFalse(module.wiki_hit_is_relevant(school, {
