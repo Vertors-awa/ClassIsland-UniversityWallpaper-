@@ -21,18 +21,19 @@ VISION_MODEL_STATE = {"model": None, "processor": None, "error": None}
 VISION_AUDIT_LOCK = threading.Lock()
 VISION_AUDIT_COUNTS = {"pass": 0, "reject": 0, "review": 0, "error": 0}
 VISION_AUDIT_RECORDS = []
-# Keep prompts visually specific and concise; longer prose prompts were weakly grounded
-# for many ordinary outdoor campus photographs in the first sample audit.
-VISION_PROMPT_VERSION = "campus-v2"
+# Use broader, visually grounded descriptions so ordinary campus architecture and
+# outdoor scenery are recognized even when the image contains no readable university
+# name. Keep explicit exclusion classes for posters, portraits and non-photo graphics.
+VISION_PROMPT_VERSION = "campus-v3"
 VISION_LABELS = [
-    "an outdoor photograph of a university campus with academic buildings and grounds",
-    "a close-up photograph of a university campus sign or building nameplate",
-    "an advertisement, event poster, recruitment poster or promotional banner",
-    "people, a crowd, a group portrait or a face as the main subject",
-    "an indoor room, hallway, corridor or classroom",
-    "a university campus landscape with trees, a garden, lake, courtyard or walkway",
-    "a landscape or building unrelated to a university campus",
-    "a screenshot, map, collage, logo, emblem, QR code or graphic design",
+    "A real outdoor photograph of a school or university campus: academic buildings, lecture halls, teaching buildings, libraries, dormitories, campus roads, plazas, lawns or the grounds around the buildings.",
+    "A close-up photo mainly showing a school name, university sign, gate lettering, building nameplate, logo board or other readable campus signage.",
+    "A designed promotional image rather than a documentary photo: an advertisement, admissions or recruitment poster, event notice, flyer, banner, brochure cover or text-heavy publicity graphic.",
+    "A photo whose main subject is people: an individual portrait, face, group photo, crowd, graduation group, ceremony or campus event participants.",
+    "An indoor-only scene: classroom interior, lecture room, office, laboratory, library reading room, hallway, corridor or indoor facilities.",
+    "A real outdoor campus environment or campus scenery: trees, gardens, lawns, lakes, ponds, courtyards, walkways, squares, sports grounds or a green space with campus buildings in the background.",
+    "An outdoor landscape, street or building with no clear school or university context, such as an ordinary city street, commercial complex, residential building, factory, mountain or tourist attraction.",
+    "Non-photographic or composited content: screenshot, map, diagram, collage, montage, logo, emblem, QR code, illustration, rendering or graphic design.",
 ]
 
 def classify_vision_scores(scores):
