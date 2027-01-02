@@ -124,6 +124,48 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(2, module.TEST_REQUEST_RETRIES)
         self.assertEqual(3, module.retry_after_seconds("77267", max_wait=module.TEST_RETRY_AFTER_CAP_SECONDS))
 
+    def test_sample_mode_does_not_retry_http_429(self):
+        module = load_collector_module()
+        calls = []
+
+        class FakeResponse:
+            status_code = 429
+            is_redirect = False
+            headers = {"Retry-After": "77267", "Content-Type": "text/plain",
+                       "Server": "cloudflare", "X-Request-ID": "test-request"}
+            text = "rate limited"
+            def close(self):
+                pass
+
+        class FakeSession:
+            def __init__(self):
+                self.headers = {}
+                self.trust_env = True
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def get(self, *args, **kwargs):
+                calls.append((args, kwargs))
+                return FakeResponse()
+
+        module.requests = types.SimpleNamespace(
+            Session=FakeSession, HTTPError=RuntimeError,
+            ConnectionError=OSError, Timeout=TimeoutError
+        )
+        module.validate_public_url = lambda url: None
+        module.COLLECTION_TEST_MODE = True
+        module.HOST_LAST_REQUEST.clear()
+        module.HOST_COOLDOWN_UNTIL.clear()
+        original_sleep = module.time.sleep
+        module.time.sleep = lambda seconds: None
+        try:
+            with self.assertRaisesRegex(RuntimeError, "HTTP request failed"):
+                module.get("https://api.openverse.org/test")
+        finally:
+            module.time.sleep = original_sleep
+        self.assertEqual(1, len(calls))
+
     def test_rate_limit_cooldown_is_shared_by_all_requests_to_a_host(self):
         module = load_collector_module()
         module.HOST_LAST_REQUEST.clear()
