@@ -651,6 +651,13 @@ def flickr_candidates(school):
         "4": "CC BY 2.0", "5": "CC BY-SA 2.0",
         "9": "CC0", "10": "CC BY 4.0", "11": "CC BY-SA 4.0",
     }
+    license_url_map = {
+        "CC BY 2.0": "https://creativecommons.org/licenses/by/2.0/",
+        "CC BY-SA 2.0": "https://creativecommons.org/licenses/by-sa/2.0/",
+        "CC0": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "CC BY 4.0": "https://creativecommons.org/licenses/by/4.0/",
+        "CC BY-SA 4.0": "https://creativecommons.org/licenses/by-sa/4.0/",
+    }
     out, seen = [], set()
     for name in school_search_names(school):
         params = {
@@ -690,7 +697,7 @@ def flickr_candidates(school):
                 "title": title, "url": image_url,
                 "page": f"https://www.flickr.com/photos/{photo.get('owner')}/{photo_id}",
                 "license": license_name,
-                "licenseUrl": f"https://creativecommons.org/licenses/{'by-sa' if 'BY-SA' in license_name else 'by'}/{license_name.split()[-1]}/",
+                "licenseUrl": license_url_map[license_name],
                 "artist": artist, "redistributable": True, "sourceType": "flickr",
             })
             if len(out) >= 30:
@@ -741,13 +748,16 @@ def europeana_candidates(school):
             artist = ", ".join(str(x) for x in creator_value) if isinstance(creator_value, list) else str(creator_value)
             if license_name.startswith(("CC BY", "CC BY-SA")) and not artist:
                 continue
-            image_url = str(item.get("edmIsShownBy") or item.get("edmPreview") or "")
+            image_value = item.get("edmIsShownBy") or item.get("edmPreview") or ""
+            if isinstance(image_value, list):
+                image_value = next((value for value in image_value if str(value).startswith("https://")), "")
+            image_url = str(image_value)
             if not image_url.startswith("https://"):
                 continue
             seen.add(item_id)
             out.append({
                 "title": title, "url": image_url,
-                "page": item.get("guid") or f"https://www.europeana.eu/item{item_id}",
+                "page": item.get("guid") or f"https://www.europeana.eu/item{quote(item_id.lstrip('/'), safe='/')}",
                 "license": license_name, "licenseUrl": rights, "artist": artist,
                 "redistributable": True, "sourceType": "europeana",
             })
