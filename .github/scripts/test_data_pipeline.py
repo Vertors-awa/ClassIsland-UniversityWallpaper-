@@ -103,7 +103,7 @@ class CatalogTests(unittest.TestCase):
         self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
         self.assertFalse(module.image_metadata_allowed('Campus crowd event'))
         self.assertFalse(module.image_metadata_allowed('清华大学校徽'))
-        self.assertFalse(module.image_metadata_allowed('random landscape'))
+        self.assertFalse(module.image_metadata_allowed('random landscape'))\n\n    def test_all_image_sources_use_shared_metadata_filter(self):\n        source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')\n        functions={\n            'official-site':('def official_candidates(', 'def commons_candidates('),\n            'wikimedia-commons':('def commons_candidates(', 'def openverse_candidates('),\n            'openverse':('def openverse_candidates(', '_MONOROLL_CACHE = None'),\n            'monoroll':('def monoroll_candidates(', 'def quality_score('),\n        }\n        for name,(start,end) in functions.items():\n            with self.subTest(source=name):\n                body=source[source.index(start):source.index(end)]\n                self.assertIn('image_metadata_allowed(', body)
 
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
