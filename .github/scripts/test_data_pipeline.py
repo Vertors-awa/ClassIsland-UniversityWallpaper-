@@ -146,6 +146,21 @@ class CatalogTests(unittest.TestCase):
         self.assertFalse(module.image_metadata_allowed('Library interior'))
         self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
 
+    def test_monoroll_rejects_related_organizations(self):
+        module = load_collector_module()
+        self.assertTrue(module.monoroll_matches_school("清华大学校园全景", "清华大学"))
+        self.assertTrue(module.monoroll_matches_school("Tsinghua University campus", "Tsinghua University"))
+        self.assertFalse(module.monoroll_matches_school("清华大学出版社校园照片", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("清华大学校友会活动", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("清华大学附属医院建筑", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("北京大学校园风景", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("University campus library", "清华大学"))
+
+    def test_retained_images_receive_current_filter_version(self):
+        source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        self.assertIn('retained["filterVersion"]="campus-filter-v3"', source)
+        self.assertNotIn('retained["filterVersion"]="campus-filter-v2"', source)
+
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
         transition=(ROOT/'Services/WallpaperTransitionService.cs').read_text(encoding='utf-8')
