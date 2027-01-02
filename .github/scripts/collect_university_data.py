@@ -74,7 +74,7 @@ def classify_vision_scores(scores, campus_floor=None):
     return "review", "ambiguous-visual-content"
 
 def evaluate_vision_thresholds(scores):
-    """Evaluate the same SigLIP output at several sample-only campus floors."""
+    """Evaluate the same MobileCLIP2 probabilities at sample-only campus floors."""
     results = []
     for floor in VISION_SWEEP_FLOORS:
         verdict, reason = classify_vision_scores(scores, campus_floor=floor)
