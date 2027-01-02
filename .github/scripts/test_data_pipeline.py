@@ -1,5 +1,43 @@
-import hashlib, importlib.util, json, pathlib, tempfile, unittest, zipfile
+import hashlib, importlib.util, json, pathlib, tempfile, unittest, zipfile, sys, types
 ROOT=pathlib.Path(__file__).resolve().parents[2]
+
+class PlainText:
+    def __init__(self, value):
+        from html.parser import HTMLParser
+        class TextExtractor(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.parts = []
+            def handle_data(self, data):
+                self.parts.append(data)
+        parser = TextExtractor()
+        parser.feed(value or "")
+        self.value = " ".join(parser.parts)
+    def get_text(self, *args, **kwargs):
+        return self.value
+
+
+def load_collector_module():
+    # The tested helpers are pure metadata filters; stub network/image dependencies
+    # so the unit tests remain runnable in the lightweight CI validation job.
+    fake_requests = types.ModuleType('requests')
+    fake_requests.compat = types.SimpleNamespace()
+    fake_bs4 = types.ModuleType('bs4')
+    fake_bs4.BeautifulSoup = lambda value, *args, **kwargs: PlainText(value)
+    fake_pil = types.ModuleType('PIL')
+    fake_pil.Image = types.SimpleNamespace()
+    modules = {'requests': fake_requests, 'bs4': fake_bs4, 'PIL': fake_pil}
+    previous = {key: sys.modules.get(key) for key in modules}
+    try:
+        sys.modules.update(modules)
+        return load_module(ROOT/'.github/scripts/collect_university_data.py', 'collector_behavior_test')
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+
 
 def load_module(path, name):
     spec=importlib.util.spec_from_file_location(name, path)
@@ -31,6 +69,11 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)',source)
         self.assertIn('MAX_IMAGE_DOWNLOADS_PER_SCHOOL = 30',source)
         self.assertIn('candidate_sources_seconds',source)
+        self.assertIn('https://zh.wikipedia.org/w/api.php',source)
+        self.assertIn('https://en.wikipedia.org/w/api.php',source)
+        self.assertIn('"textSourceErrors"',source)
+        self.assertIn('"candidateCountsBySource"',source)
+        self.assertIn('"textSourceErrorCount"',source)
         self.assertIn('image_download_and_screen_seconds',source)
         self.assertIn('skippedDownloadCandidates',source)
         self.assertIn('[school:failed]',source)
@@ -38,6 +81,130 @@ class CatalogTests(unittest.TestCase):
         campus=(ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8')
         self.assertIn('EnablePersonalUseOfficialImages',campus)
         self.assertIn('? FindMonoRollImagesAsync',campus)
+
+    def test_wikipedia_match_requires_school_identity(self):
+        module=load_collector_module()
+        school='清华大学'
+        self.assertTrue(module.wiki_hit_is_relevant(school, {'title':'清华大学'}))
+        self.assertTrue(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学（中国高等学校）','snippet':'清华大学是一所综合性大学。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学历史','snippet':'相关历史沿革资料。'
+        }))
+        self.assertTrue(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学','snippet':'清华大学是中国的一所高等学校。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学校友会','snippet':'清华大学校友组织与活动。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学出版社','snippet':'出版图书与学术刊物。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'北京大学','snippet':'中国的一所大学。'
+        }))
+
+    def test_shared_image_metadata_filter(self):
+        module=load_collector_module()
+        self.assertTrue(module.image_metadata_allowed('清华大学校园风景与校园图书馆'))
+        self.assertTrue(module.image_metadata_allowed('University campus landscape'))
+        self.assertFalse(module.image_metadata_allowed('Library interior'))
+        self.assertFalse(module.image_metadata_allowed('Modern building facade'))
+        self.assertFalse(module.image_metadata_allowed('Landscape beside a library'))
+        self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
+        self.assertFalse(module.image_metadata_allowed('Campus crowd event'))
+        self.assertFalse(module.image_metadata_allowed('清华大学校徽'))
+        self.assertFalse(module.image_metadata_allowed('random landscape'))
+
+    def test_all_image_sources_use_shared_metadata_filter(self):
+        source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        functions={
+            'official-site':('def official_candidates(', 'def commons_candidates('),
+            'wikimedia-commons':('def commons_candidates(', 'def openverse_candidates('),
+            'openverse':('def openverse_candidates(', '_MONOROLL_CACHE = None'),
+            'monoroll':('def monoroll_candidates(', 'def quality_score('),
+        }
+        for name,(start,end) in functions.items():
+            with self.subTest(source=name):
+                body=source[source.index(start):source.index(end)]
+                self.assertIn('image_metadata_allowed(', body)
+
+
+    def test_monoroll_requires_explicit_target_school(self):
+        module=load_collector_module()
+        self.assertTrue(module.monoroll_matches_school('清华大学校园全景', '清华大学'))
+        self.assertTrue(module.monoroll_matches_school('Tsinghua University campus', 'Tsinghua University'))
+        self.assertFalse(module.monoroll_matches_school('北京大学校园风景', '清华大学'))
+        self.assertFalse(module.monoroll_matches_school('University campus library', '清华大学'))
+
+    def test_existing_image_filter_version_and_metadata_gate(self):
+        source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        self.assertIn('campus-filter-v3', source)
+        self.assertNotIn('campus-filter-v2": return True', source)
+        module=load_collector_module()
+        self.assertFalse(module.image_metadata_allowed('Library interior'))
+        self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
+
+    def test_monoroll_rejects_related_organizations(self):
+        module = load_collector_module()
+        self.assertTrue(module.monoroll_matches_school("清华大学校园全景", "清华大学"))
+        self.assertTrue(module.monoroll_matches_school("Tsinghua University campus", "Tsinghua University"))
+        self.assertFalse(module.monoroll_matches_school("清华大学出版社校园照片", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("清华大学校友会活动", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("清华大学附属医院建筑", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("北京大学校园风景", "清华大学"))
+        self.assertFalse(module.monoroll_matches_school("University campus library", "清华大学"))
+
+    def test_retained_images_receive_current_filter_version(self):
+        source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        self.assertIn('retained["filterVersion"]="campus-filter-v3"', source)
+        self.assertNotIn('retained["filterVersion"]="campus-filter-v2"', source)
+
+    def test_v3_fast_path_requires_matching_sha256(self):
+        module = load_collector_module()
+
+        class ValidImage:
+            size = (640, 360)
+            mode = "RGB"
+            def verify(self):
+                pass
+            def convert(self, mode):
+                return self
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "campus.jpg"
+            payload = b"test-image-payload"
+            path.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            original_image = module.Image
+            try:
+                calls = []
+                module.Image = types.SimpleNamespace(
+                    open=lambda stream: (calls.append(True) or ValidImage())
+                )
+                base = {"title": "清华大学校园风景", "license": "CC BY 4.0",
+                        "filterVersion": "campus-filter-v3"}
+
+                # A valid v3 digest may use the fast path without decoding the image.
+                self.assertTrue(module.validate_existing_image(
+                    path, {**base, "sha256": digest}
+                ))
+                self.assertEqual([], calls)
+
+                # Missing digest must trigger full image inspection, not fast-path acceptance.
+                self.assertTrue(module.validate_existing_image(path, base))
+                self.assertEqual(2, len(calls))
+
+                # Malformed or mismatched supplied digests fail closed.
+                self.assertFalse(module.validate_existing_image(
+                    path, {**base, "sha256": "not-a-sha256"}
+                ))
+                self.assertFalse(module.validate_existing_image(
+                    path, {**base, "sha256": "0" * 64}
+                ))
+            finally:
+                module.Image = original_image
 
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')

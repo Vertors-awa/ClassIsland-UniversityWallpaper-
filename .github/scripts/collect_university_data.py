@@ -14,7 +14,11 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
 BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot|拼图|collage|montage", re.I)
 PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广告|招生简章|宣传片|promotion|promotional|admission", re.I)
-CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|campus|university|college|building|library", re.I)
+PERSON_OR_EVENT = re.compile(r"人像|肖像|合影|集体照|毕业照|军训|活动现场|活动照|人群|人物|crowd|portrait|group[-_ ]?photo|graduation|event|people|ceremony", re.I)
+WIKI_INSTITUTION = re.compile(r"大学|学院|高校|学校|university|college|institute", re.I)
+WIKI_UNRELATED = re.compile(r"校友|人物|校区列表|院系列表|出版社|出版集团|附属医院|医院|alumni|notable people|university press", re.I)
+CAMPUS_SCENE = re.compile(r"校园|校区|校园风光|校园景观|教学楼|操场|宿舍|校门|校园建筑|校园湖|校园图书馆|林荫道|campus", re.I)
+CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|校门|景观|风景|建筑|广场|庭院|湖|林荫道|campus|university|college|building|library|landscape|scenic|architecture|gate|courtyard|garden|quad", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
 # Network I/O is globally bounded; CPU-heavy OCR/QR inspection is separately throttled.
@@ -98,6 +102,41 @@ def load_schools():
             school["officialHomepage"] = fallback.get("Source")
     return schools
 
+def wiki_hit_is_relevant(school_name, hit):
+    """Reject loosely related Wikipedia search hits; exact school titles are preferred."""
+    title = BeautifulSoup(hit.get("title", ""), "html.parser").get_text(" ", strip=True).strip()
+    if title == school_name:
+        return True
+    if school_name not in title:
+        return False
+    snippet = BeautifulSoup(hit.get("snippet", ""), "html.parser").get_text(" ", strip=True)
+    context_without_school_name = (title + " " + snippet).replace(school_name, " ")
+    return bool(WIKI_INSTITUTION.search(context_without_school_name)) and not bool(WIKI_UNRELATED.search(title))
+
+
+def image_metadata_allowed(title, description=""):
+    """Metadata-only image relevance/person filter; does not inspect image pixels."""
+    text = " ".join((title or "", description or ""))
+    return not BLOCK.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS_SCENE.search(text))
+
+
+MONOROLL_NON_CAMPUS_ENTITY = re.compile(
+    r"出版社|出版集团|校友会|校友组织|医院|附属医院|医学院附属|"
+    r"university press|academic press|publishing(?: group)?|alumni(?: association| network)?|hospital",
+    re.I,
+)
+
+def monoroll_matches_school(title, school_name):
+    """Accept only campus-titled records for the target school, not related organizations."""
+    normalized_title = re.sub(r"\s+", " ", (title or "").casefold()).strip()
+    normalized_school = re.sub(r"\s+", " ", (school_name or "").casefold()).strip()
+    if not normalized_school or normalized_school not in normalized_title:
+        return False
+    if MONOROLL_NON_CAMPUS_ENTITY.search(normalized_title):
+        return False
+    return True
+
+
 def text_sources(school):
     result = {"name": school["name"], "province": school.get("province") or "", "city": school.get("location") or "",
               "concise": "", "full": school.get("fallbackDescription") or "", "sources": [], "translation_pending": True}
@@ -113,6 +152,41 @@ def text_sources(school):
                 break
         except Exception as e:
             result["sources"].append({"type":"official-homepage","url":url,"error":str(e)[:240]})
+    # Use MediaWiki Action API rather than scraping rendered article HTML.
+    # Chinese Wikipedia is preferred; English Wikipedia is a supplementary fallback.
+    wiki_sources = [
+        ("zh-wikipedia", "https://zh.wikipedia.org/w/api.php", "https://zh.wikipedia.org/wiki/"),
+        ("en-wikipedia", "https://en.wikipedia.org/w/api.php", "https://en.wikipedia.org/wiki/"),
+    ]
+    for source_type, api, article_base in wiki_sources:
+        try:
+            search_params = {"action":"query","list":"search","srsearch":f'"{school["name"]}"',
+                             "srlimit":5,"format":"json"}
+            search_data = get(api + "?" + requests.compat.urlencode(search_params)).json()
+            hits = search_data.get("query",{}).get("search",[])
+            if not hits:
+                continue
+            hit = next((x for x in hits if x.get("title","").strip() == school["name"]),
+                       next((x for x in hits if wiki_hit_is_relevant(school["name"], x)), None))
+            if not hit:
+                continue
+            title = hit["title"]
+            page_params = {"action":"query","prop":"extracts|info","exintro":1,"explaintext":1,
+                           "exsentences":8,"inprop":"url","titles":title,"format":"json"}
+            page_data = get(api + "?" + requests.compat.urlencode(page_params)).json()
+            pages = page_data.get("query",{}).get("pages",{})
+            page = next(iter(pages.values()), {})
+            summary = re.sub(r"\s+", " ", page.get("extract","")).strip()
+            if not summary:
+                continue
+            result["full"] = (result["full"] + ("\n\n" if result["full"] else "") + summary).strip()
+            result["sources"].append({"type":source_type,"title":title,
+                "url":page.get("fullurl") or article_base + quote(title.replace(" ","_")),
+                "language":"zh" if source_type == "zh-wikipedia" else "en",
+                "fetchedAt":int(time.time())})
+            break
+        except Exception as e:
+            result["sources"].append({"type":source_type,"url":api,"error":str(e)[:240]})
     baike = "https://baike.baidu.com/item/" + quote(school["name"])
     try:
         soup = BeautifulSoup(get(baike).text, "html.parser")
@@ -142,8 +216,8 @@ def official_candidates(school):
                 src = img.get("data-src") or img.get("src") or img.get("data-original")
                 if not src: continue
                 title = " ".join([img.get("alt",""), img.get("title",""), Path(urlparse(src).path).name])
-                if BLOCK.search(title): continue
-                if not CAMPUS.search(title) and school["name"] not in title: continue
+                # Only image-local metadata is evidence; page titles can incorrectly bless unrelated images.
+                if not image_metadata_allowed(title): continue
                 found.append({"title":title or school["name"]+" 校园图片","url":urljoin(page,src),"page":page,
                               "license":"undocumented","redistributable":False,"sourceType":"official-site"})
         except Exception:
@@ -151,7 +225,7 @@ def official_candidates(school):
     return found
 
 def commons_candidates(school):
-    query = f'"{school["name"]}" campus'
+    query = f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people'
     api = "https://commons.wikimedia.org/w/api.php"
     params = {"action":"query","format":"json","generator":"search","gsrsearch":query,"gsrnamespace":6,
               "gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":2400}
@@ -163,7 +237,7 @@ def commons_candidates(school):
     for page in (data.get("query",{}).get("pages",{}) or {}).values():
         info=(page.get("imageinfo") or [{}])[0]; meta=info.get("extmetadata",{})
         title=page.get("title","")
-        if BLOCK.search(title) or not CAMPUS.search(title): continue
+        if not image_metadata_allowed(title): continue
         license_name=meta.get("LicenseShortName",{}).get("value","")
         artist=BeautifulSoup(meta.get("Artist",{}).get("value",""),"html.parser").get_text(" ",strip=True)
         if license_name not in LICENSES: continue
@@ -174,7 +248,7 @@ def commons_candidates(school):
 
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
-    params = {"q": f'"{school["name"]}" campus', "license": "cc0,by,by-sa,pdm", "page_size": 30}
+    params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people', "license": "cc0,by,by-sa,pdm", "page_size": 30}
     try:
         data = get(api + "?" + requests.compat.urlencode(params)).json()
     except Exception:
@@ -182,7 +256,7 @@ def openverse_candidates(school):
     out=[]
     for item in data.get("results",[]):
         title = " ".join([item.get("title",""), item.get("description","")])
-        if BLOCK.search(title) or not CAMPUS.search(title): continue
+        if not image_metadata_allowed(title): continue
         license_code=item.get("license","").lower()
         version=item.get("license_version") or "4.0"
         license_name={"cc0":"CC0","pdm":"Public domain","by":f"CC BY {version}","by-sa":f"CC BY-SA {version}"}.get(license_code,"")
@@ -219,11 +293,8 @@ def monoroll_candidates(school):
                             "artist":author,"redistributable":False,"sourceType":"monoroll"})
         except Exception:
             _MONOROLL_CACHE=[]
-    institution=("大学","学院","高校","university","college","institute")
-    campus=("校园","校门","操场","教学楼","图书馆","宿舍","校区","campus","building","library","dormitory","gate","hall")
-    return [x for x in _MONOROLL_CACHE if any(w in x["title"].lower() for w in campus) and
-            any(w in x["title"].lower() for w in institution) and
-            (school["name"].lower() in x["title"].lower() or any(w in x["title"].lower() for w in campus))][:10]
+    return [x for x in _MONOROLL_CACHE if image_metadata_allowed(x.get("title", "")) and
+            monoroll_matches_school(x.get("title", ""), school["name"])][:10]
 
 def quality_score(item):
     width=int(item.get("width",0)); height=int(item.get("height",0))
@@ -232,15 +303,22 @@ def quality_score(item):
     ratio=width/max(1,height)
     aspect=15 if 1.45 <= ratio <= 2.0 else (8 if 1.2 <= ratio <= 2.2 else 0)
     source=10 if item.get("sourceType")=="wikimedia-commons" else (8 if item.get("sourceType")=="openverse" else 5)
-    penalty=15 if PROMO.search(item.get("title","")) else 0
-    return max(0,min(100,int(resolution+aspect+source-penalty)))
+    penalty=(15 if PROMO.search(item.get("title","")) else 0) + (22 if PERSON_OR_EVENT.search(item.get("title","")) else 0)
+    scenic_bonus=12 if re.search(r"风景|景观|全景|建筑|教学楼|图书馆|校门|广场|庭院|湖|林荫道|landscape|scenic|architecture|building|library|gate|courtyard|garden|panorama|quad", item.get("title",""), re.I) else 0
+    return max(0,min(100,int(resolution+aspect+source+scenic_bonus-penalty)))
 
 def validate_existing_image(path, item):
-    if BLOCK.search(item.get("title","")) or item.get("license") not in LICENSES: return False
+    if not image_metadata_allowed(item.get("title", "")) or item.get("license") not in LICENSES: return False
     try:
         payload=path.read_bytes()
-        if item.get("sha256") and hashlib.sha256(payload).hexdigest()!=item["sha256"]: return False
-        if item.get("filterVersion")=="campus-filter-v2": return True
+        expected_sha=item.get("sha256")
+        actual_sha=hashlib.sha256(payload).hexdigest()
+        if expected_sha:
+            if not re.fullmatch(r"[0-9a-fA-F]{64}", str(expected_sha)): return False
+            if actual_sha.lower()!=str(expected_sha).lower(): return False
+        # Only images with a well-formed, matching digest may use the v3 fast path.
+        # Legacy/missing-digest images must pass the full image inspection again.
+        if item.get("filterVersion")=="campus-filter-v3" and expected_sha: return True
         image=Image.open(BytesIO(payload)); image.verify()
         image=Image.open(BytesIO(payload)); width,height=image.size
         if width<320 or height<180: return False
@@ -302,7 +380,7 @@ def inspect_download(candidate, school, dest):
         file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
         candidate.update({"id":source_digest[:20],"file":str(path.relative_to(ROOT)).replace("\\","/"),
                           "sourceSha256":source_digest,"sha256":file_digest,"bytes":path.stat().st_size,"width":w,"height":h,
-                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v2"})
+                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v3"})
         return candidate
     except Exception:
         return None
@@ -365,7 +443,7 @@ def main():
                 retained["sourceSha256"]=retained.get("sourceSha256") or retained.get("sha256","")
                 retained["sha256"]=hashlib.sha256(local_file.read_bytes()).hexdigest()
                 retained["qualityScore"]=retained.get("qualityScore",quality_score(retained))
-                retained["filterVersion"]="campus-filter-v2"
+                retained["filterVersion"]="campus-filter-v3"
                 old_urls.add(retained.get("url",""))
                 for key in ("subjectFile","maskFile"):
                     if retained.get(key):
@@ -410,9 +488,17 @@ def main():
         text_path=out/"description.json"; text_path.write_text(json.dumps(text,ensure_ascii=False,indent=2),"utf-8")
         (out/"metadata.json").write_text(json.dumps({"id":sid,"name":s["name"],"projects":s.get("projects",[]),
             "personalUseCandidates":personal,"imageCount":len(gallery)},ensure_ascii=False,indent=2),"utf-8")
-        diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),"downloadCandidates":len(fresh_candidates),
+        source_counts = {}
+        for candidate in candidates:
+            source_name = candidate.get("sourceType", "unknown")
+            source_counts[source_name] = source_counts.get(source_name, 0) + 1
+        text_errors = [{"source":x.get("type","text-source"),"error":x.get("error","")}
+                       for x in text.get("sources",[]) if x.get("error")]
+        diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),
+                            "candidateCountsBySource":source_counts,"downloadCandidates":len(fresh_candidates),
                             "skippedDownloadCandidates":skipped_downloads,"qualifiedCount":len(gallery),
-                            "textSources":text["sources"],"sourceErrors":source_errors,"stageTimes":stage_times,
+                            "textSources":text["sources"],"textSourceErrors":text_errors,
+                            "sourceErrors":source_errors,"stageTimes":stage_times,
                             "status":"ok" if gallery else "no-qualified-public-image"})
         with progress_lock:
             progress["completed"] += 1
@@ -447,9 +533,16 @@ def main():
         NETWORK_POOL = None
     index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records,"personalUseCatalog":personal_records}
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
+    all_text_errors = sum(len(x.get("textSourceErrors",[])) for x in diagnostics)
+    all_source_errors = sum(len(x.get("sourceErrors",[])) for x in diagnostics)
+    source_totals = {}
+    for school_result in diagnostics:
+        for source_name, count in school_result.get("candidateCountsBySource",{}).items():
+            source_totals[source_name] = source_totals.get(source_name,0) + count
     (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
-        "imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
+        "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
+        "candidateCountsBySource":source_totals,"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
