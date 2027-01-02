@@ -128,6 +128,7 @@ HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (+https://github.c
 NETWORK_WORKERS = 16
 CPU_WORKERS = min(2, os.cpu_count() or 2)
 MAX_IMAGE_DOWNLOADS_PER_SCHOOL = 30
+TEST_MAX_IMAGE_DOWNLOADS_PER_SCHOOL = 12
 NETWORK_POOL = None
 NETWORK_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
 NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(8)
@@ -843,6 +844,78 @@ def main():
             except Exception: pass
     diagnostics=[]; records=[]; personal_records=[]
     progress_lock=threading.Lock(); progress={"completed":0}
+
+    def write_json_atomic(path, payload):
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), "utf-8")
+        temporary.replace(path)
+
+    def write_checkpoint():
+        # Persist a coherent-enough snapshot after each completed school so an
+        # Actions step timeout still leaves inspectable staging data for upload.
+        with progress_lock:
+            diagnostics_snapshot = list(diagnostics)
+            records_snapshot = list(records)
+            personal_snapshot = list(personal_records)
+        with VISION_AUDIT_LOCK:
+            vision_counts = dict(VISION_AUDIT_COUNTS)
+            vision_records = list(VISION_AUDIT_RECORDS)
+        index = {
+            "schemaVersion": 1,
+            "generatedAt": int(time.time()),
+            "universityCount": len(records_snapshot),
+            "universities": records_snapshot,
+            "personalUseCatalog": personal_snapshot,
+        }
+        write_json_atomic(stage / "index.json", index)
+        all_text_errors = sum(len(x.get("textSourceErrors", [])) for x in diagnostics_snapshot)
+        all_source_errors = sum(len(x.get("sourceErrors", [])) for x in diagnostics_snapshot)
+        image_source_errors_by_source = {}
+        source_totals = {}
+        for school_result in diagnostics_snapshot:
+            for error in school_result.get("sourceErrors", []):
+                source_name = error.get("source", "unknown")
+                image_source_errors_by_source[source_name] = image_source_errors_by_source.get(source_name, 0) + 1
+            for source_name, count in school_result.get("candidateCountsBySource", {}).items():
+                source_totals[source_name] = source_totals.get(source_name, 0) + count
+        source_status_names = sorted({
+            source.get("status")
+            for school in diagnostics_snapshot
+            for source in school.get("sourceStatuses", [])
+        })
+        download_limit = min(MAX_IMAGE_DOWNLOADS_PER_SCHOOL, TEST_MAX_IMAGE_DOWNLOADS_PER_SCHOOL) if COLLECTION_TEST_MODE else MAX_IMAGE_DOWNLOADS_PER_SCHOOL
+        diagnostics_payload = {
+            "schoolsScanned": len(schools),
+            "schoolsPublished": len(records_snapshot),
+            "schoolsCompleted": len(diagnostics_snapshot),
+            "schoolsFailed": sum(1 for x in diagnostics_snapshot if x.get("status") == "failed"),
+            "partial": len(diagnostics_snapshot) < len(schools),
+            "textSourceErrorCount": all_text_errors,
+            "imageSourceErrorCount": all_source_errors,
+            "imageSourceErrorsBySource": image_source_errors_by_source,
+            "candidateCountsBySource": source_totals,
+            "imageSourceStatusCounts": {
+                status: sum(
+                    1 for school in diagnostics_snapshot
+                    for source in school.get("sourceStatuses", [])
+                    if source.get("status") == status
+                )
+                for status in source_status_names
+            },
+            "imageDownloadLimitPerSchool": download_limit,
+            "visionModel": {
+                "enabled": VISION_MODEL_ENABLED,
+                "model": VISION_MODEL_ID if VISION_MODEL_ENABLED else None,
+                "promptVersion": VISION_PROMPT_VERSION if VISION_MODEL_ENABLED else None,
+                "profile": VISION_AUDIT_PROFILE,
+                "decisionVersion": "campus-v3-thresholds-v2",
+                "decisions": vision_counts,
+            },
+            "visionAudit": vision_records,
+            "schools": sorted(diagnostics_snapshot, key=lambda x: x["id"]),
+        }
+        write_json_atomic(stage / "diagnostics.json", diagnostics_payload)
+
     def collect(s):
         sid=s["id"]; started=time.monotonic()
         print(f"[school:start] {s['name']} ({sid})",flush=True)
@@ -916,8 +989,9 @@ def main():
             if candidate.get("redistributable") and url and url not in seen_urls:
                 seen_urls.add(url)
                 fresh_candidates.append(candidate)
-        skipped_downloads=max(0,len(fresh_candidates)-MAX_IMAGE_DOWNLOADS_PER_SCHOOL)
-        fresh_candidates=fresh_candidates[:MAX_IMAGE_DOWNLOADS_PER_SCHOOL]
+        download_limit = min(MAX_IMAGE_DOWNLOADS_PER_SCHOOL, TEST_MAX_IMAGE_DOWNLOADS_PER_SCHOOL) if COLLECTION_TEST_MODE else MAX_IMAGE_DOWNLOADS_PER_SCHOOL
+        skipped_downloads=max(0,len(fresh_candidates)-download_limit)
+        fresh_candidates=fresh_candidates[:download_limit]
         download_started=time.monotonic()
         futures=[submit_network(inspect_download,c,s,images) for c in fresh_candidates]
         for f in as_completed(futures):
@@ -963,7 +1037,7 @@ def main():
         with progress_lock:
             progress["completed"] += 1
             done=progress["completed"]
-        print(f"[school:done] {done}/{len(schools)} {s['name']} ({sid}) candidates={len(candidates)} licensed_images={len(gallery)} elapsed={time.monotonic()-started:.1f}s",flush=True)
+        print(f"[school:done] {done}/{len(schools)} {s['name']} ({sid}) candidates={len(candidates)} licensed_images={len(gallery)} elapsed={time.monotonic()-started:.1f}s stageTimes={stage_times}",flush=True)
         if gallery:
             records.append({"id":sid,"name":s["name"],"province":s.get("province") or "", "location":s.get("location") or "",
                             "projects":s.get("projects",[]),"officialHomepage":s.get("officialHomepage") or "", "description":str((DATA/"universities"/sid/"description.json").relative_to(ROOT)).replace("\\\\","/"),
@@ -986,29 +1060,15 @@ def main():
             print(f"[school:failed] {done}/{len(schools)} {school.get('name','')} ({sid}) error={exc}",flush=True)
     with ThreadPoolExecutor(max_workers=NETWORK_WORKERS) as network_pool:
         NETWORK_POOL = network_pool
-        with ThreadPoolExecutor(max_workers=2) as school_pool:
+        school_workers = min(len(schools), 5 if COLLECTION_TEST_MODE else 2)
+        print(f"[pipeline] schoolWorkers={school_workers} testMode={COLLECTION_TEST_MODE} downloadLimitPerSchool={min(MAX_IMAGE_DOWNLOADS_PER_SCHOOL, TEST_MAX_IMAGE_DOWNLOADS_PER_SCHOOL) if COLLECTION_TEST_MODE else MAX_IMAGE_DOWNLOADS_PER_SCHOOL}", flush=True)
+        with ThreadPoolExecutor(max_workers=school_workers) as school_pool:
             futures=[school_pool.submit(safe_collect,school) for school in schools]
             for future in as_completed(futures):
                 future.result()
+                write_checkpoint()
+                print(f"[checkpoint] persisted {len(diagnostics)}/{len(schools)} schools", flush=True)
         NETWORK_POOL = None
-    index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records,"personalUseCatalog":personal_records}
-    (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
-    all_text_errors = sum(len(x.get("textSourceErrors",[])) for x in diagnostics)
-    all_source_errors = sum(len(x.get("sourceErrors",[])) for x in diagnostics)
-    image_source_errors_by_source = {}
-    for school_result in diagnostics:
-        for error in school_result.get("sourceErrors", []):
-            source_name=error.get("source","unknown")
-            image_source_errors_by_source[source_name]=image_source_errors_by_source.get(source_name,0)+1
-    source_totals = {}
-    for school_result in diagnostics:
-        for source_name, count in school_result.get("candidateCountsBySource",{}).items():
-            source_totals[source_name] = source_totals.get(source_name,0) + count
-    (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
-        "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
-        "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
-        "imageSourceErrorsBySource":image_source_errors_by_source,
-        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"promptVersion":VISION_PROMPT_VERSION if VISION_MODEL_ENABLED else None,"profile":VISION_AUDIT_PROFILE,"decisionVersion":"campus-v3-thresholds-v2","decisions":VISION_AUDIT_COUNTS},"visionAudit":VISION_AUDIT_RECORDS,
-        "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
+    write_checkpoint()
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
