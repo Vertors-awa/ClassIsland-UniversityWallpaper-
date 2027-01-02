@@ -55,7 +55,7 @@ class CatalogTests(unittest.TestCase):
         source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
         for keyword in ('二维码','校徽','校标','logo','Public domain','CC BY-SA','pytesseract','PROMO =','qualityScore','filterVersion'):
             self.assertIn(keyword,source)
-        for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates','internet_archive_candidates'):
+        for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates','internet_archive_candidates','loc_candidates'):
             self.assertIn(source_name,source)
         self.assertIn('"sourceStatuses"',source)
         self.assertIn('"imageSourceStatusCounts"',source)
@@ -68,7 +68,9 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('validate_public_url',source)
         self.assertIn('address.is_global',source)
         self.assertIn('NETWORK_WORKERS = 16',source)
-        self.assertIn('HOST_LOCKS.setdefault(host,threading.Lock())',source)
+        self.assertIn('HOST_LOCKS.setdefault(host, threading.Lock())',source)
+        self.assertIn('with host_lock:', source)
+        self.assertIn('response = session.get(current', source)
         self.assertIn('timeout=3,check=True',source)
         self.assertIn('timeout=8)',source)
         self.assertIn('[source:start]',source)
@@ -91,6 +93,25 @@ class CatalogTests(unittest.TestCase):
         campus=(ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8')
         self.assertIn('EnablePersonalUseOfficialImages',campus)
         self.assertIn('? FindMonoRollImagesAsync',campus)
+
+    def test_retry_after_parser_handles_seconds_and_http_dates(self):
+        module = load_collector_module()
+        self.assertEqual(2.0, module.retry_after_seconds(""))
+        self.assertEqual(3.0, module.retry_after_seconds("3"))
+        self.assertEqual(30.0, module.retry_after_seconds("300"))
+        self.assertEqual(2.0, module.retry_after_seconds("not-a-date"))
+
+    def test_network_diagnostic_covers_two_runner_platforms_and_sources(self):
+        workflow = (ROOT/'.github/workflows/diagnose-image-source-network.yml').read_text(encoding='utf-8')
+        diagnostic = (ROOT/'.github/scripts/diagnose_image_sources.py').read_text(encoding='utf-8')
+        self.assertIn('ubuntu-latest', workflow)
+        self.assertIn('windows-latest', workflow)
+        for host in ('api.openverse.org', 'commons.wikimedia.org', 'archive.org',
+                     'www.loc.gov', 'www.digitalcommonwealth.org', 'www.zju.edu.cn'):
+            self.assertIn(host, diagnostic)
+        self.assertIn('dns_ms', diagnostic)
+        self.assertIn('tls_ms', diagnostic)
+        self.assertIn('http_status', diagnostic)
 
     def test_wikipedia_match_requires_school_identity(self):
         module=load_collector_module()
@@ -134,6 +155,7 @@ class CatalogTests(unittest.TestCase):
             'wikimedia-commons':('def commons_candidates(', 'def openverse_candidates('),
             'openverse':('def openverse_candidates(', '_MONOROLL_CACHE = None'),
             'monoroll':('def monoroll_candidates(', 'def quality_score('),
+            'loc':('def loc_candidates(', 'def openverse_candidates('),
         }
         for name,(start,end) in functions.items():
             with self.subTest(source=name):

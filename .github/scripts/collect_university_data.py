@@ -5,6 +5,8 @@ import argparse, hashlib, ipaddress, json, os, re, socket, time, shutil, subproc
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
+from email.utils import parsedate_to_datetime
+from datetime import datetime, timezone
 import requests
 from bs4 import BeautifulSoup
 from PIL import Image
@@ -20,7 +22,7 @@ WIKI_UNRELATED = re.compile(r"校友|人物|校区列表|院系列表|出版社|
 CAMPUS_SCENE = re.compile(r"校园|校区|校园风光|校园景观|教学楼|操场|宿舍|校门|校园建筑|校园湖|校园图书馆|林荫道|campus", re.I)
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|校门|景观|风景|建筑|广场|庭院|湖|林荫道|campus|university|college|building|library|landscape|scenic|architecture|gate|courtyard|garden|quad", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
-HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
+HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (+https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/; public metadata collection)"}
 # Network I/O is globally bounded; CPU-heavy OCR/QR inspection is separately throttled.
 NETWORK_WORKERS = 16
 CPU_WORKERS = min(2, os.cpu_count() or 2)
@@ -69,42 +71,75 @@ def validate_public_url(url):
     if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("source resolves to a non-public IP address")
 
+def retry_after_seconds(value):
+    """Parse Retry-After as delta-seconds or an HTTP-date; cap waits to keep jobs bounded."""
+    if not value:
+        return 2.0
+    try:
+        return min(30.0, max(1.0, float(value)))
+    except (TypeError, ValueError):
+        try:
+            target = parsedate_to_datetime(value)
+            if target.tzinfo is None:
+                target = target.replace(tzinfo=timezone.utc)
+            return min(30.0, max(1.0, (target - datetime.now(timezone.utc)).total_seconds()))
+        except (TypeError, ValueError, OverflowError):
+            return 2.0
+
+
 def get(url, timeout=12, headers=None):
-    current=url
+    current = url
     with requests.Session() as session:
-        session.trust_env=False
+        # Match the collector's direct-network behavior; do not silently use runner proxy variables.
+        session.trust_env = False
         session.headers.update(HEADERS)
-        if headers: session.headers.update(headers)
+        if headers:
+            session.headers.update(headers)
         for _ in range(4):
-            host=urlparse(current).hostname or ""
+            host = urlparse(current).hostname or ""
             with HOST_RATE_LOCK:
-                host_lock=HOST_LOCKS.setdefault(host,threading.Lock())
+                host_lock = HOST_LOCKS.setdefault(host, threading.Lock())
             for attempt in range(2):
-                # Rate-limit independently per host; never hold the global map lock while sleeping.
+                # Keep the per-host lock through the actual request. Releasing it before
+                # session.get() allowed several worker threads to burst against one API.
                 with host_lock:
-                    now=time.monotonic()
-                    wait=max(0.0,HOST_MIN_INTERVAL-(now-HOST_LAST_REQUEST.get(host,0.0)))
-                    if wait: time.sleep(wait)
-                    HOST_LAST_REQUEST[host]=time.monotonic()
-                with NETWORK_REQUEST_SLOTS:
-                    validate_public_url(current)
-                    response=session.get(current,timeout=(5,min(timeout,12)),allow_redirects=False)
-                if response.status_code in (429,500,502,503,504) and attempt < 1:
-                    retry_after=response.headers.get("Retry-After","")
-                    try: delay=min(5.0,max(1.0,float(retry_after)))
-                    except (TypeError,ValueError): delay=2.0
+                    wait = max(0.0, HOST_MIN_INTERVAL - (time.monotonic() - HOST_LAST_REQUEST.get(host, 0.0)))
+                    if wait:
+                        time.sleep(wait)
+                    with NETWORK_REQUEST_SLOTS:
+                        validate_public_url(current)
+                        request_started = time.monotonic()
+                        response = session.get(current, timeout=(5, min(timeout, 12)), allow_redirects=False)
+                    HOST_LAST_REQUEST[host] = time.monotonic()
+                if response.status_code in (429, 500, 502, 503, 504) and attempt < 1:
+                    delay = retry_after_seconds(response.headers.get("Retry-After"))
                     response.close()
                     time.sleep(delay)
                     continue
                 break
             if response.is_redirect:
-                location=response.headers.get("Location")
+                location = response.headers.get("Location")
                 response.close()
-                if not location: raise ValueError("redirect response has no Location header")
-                current=urljoin(current,location)
+                if not location:
+                    raise ValueError("redirect response has no Location header")
+                current = urljoin(current, location)
                 continue
-            response.raise_for_status()
-            if urlparse(response.url).scheme!="https":
+            if response.status_code >= 400:
+                body = re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[redacted]", response.text[:1000])
+                details = {
+                    "status": response.status_code,
+                    "host": host,
+                    "content_type": response.headers.get("Content-Type", ""),
+                    "server": response.headers.get("Server", ""),
+                    "request_id": response.headers.get("X-Request-ID") or response.headers.get("X-Request-Id") or response.headers.get("X-Amz-Cf-Id", ""),
+                    "retry_after": response.headers.get("Retry-After", ""),
+                    "elapsed_ms": round((time.monotonic() - request_started) * 1000),
+                    "body": body,
+                }
+                response.close()
+                raise requests.HTTPError("HTTP request failed: " + json.dumps(details, ensure_ascii=False))
+            if urlparse(response.url).scheme != "https":
+                response.close()
                 raise ValueError("redirected to non-HTTPS URL")
             return response
     raise ValueError("too many HTTPS redirects")
@@ -318,6 +353,54 @@ def internet_archive_candidates(school):
             if len(out)>=30: return out
     return out
 
+def loc_candidates(school):
+    """Search Library of Congress photos; accept only explicit, whitelisted item-level licenses."""
+    api = "https://www.loc.gov/photos/"
+    params = {"q": f'"{school["name"]}" campus', "fo": "json", "c": 30}
+    data = get(api + "?" + requests.compat.urlencode(params)).json()
+    license_map = {
+        "cc0": "CC0", "cc0 1.0": "CC0", "public domain": "Public domain",
+        "cc by 2.0": "CC BY 2.0", "cc by 3.0": "CC BY 3.0", "cc by 4.0": "CC BY 4.0",
+        "cc by-sa 2.0": "CC BY-SA 2.0", "cc by-sa 3.0": "CC BY-SA 3.0", "cc by-sa 4.0": "CC BY-SA 4.0",
+        "https://creativecommons.org/publicdomain/zero/1.0/": "CC0",
+        "https://creativecommons.org/licenses/by/2.0/": "CC BY 2.0",
+        "https://creativecommons.org/licenses/by/3.0/": "CC BY 3.0",
+        "https://creativecommons.org/licenses/by/4.0/": "CC BY 4.0",
+        "https://creativecommons.org/licenses/by-sa/2.0/": "CC BY-SA 2.0",
+        "https://creativecommons.org/licenses/by-sa/3.0/": "CC BY-SA 3.0",
+        "https://creativecommons.org/licenses/by-sa/4.0/": "CC BY-SA 4.0",
+    }
+    out = []
+    for item in data.get("results", []):
+        rights = str(item.get("rights") or item.get("rights_statement") or "").strip().lower()
+        license_name = license_map.get(rights)
+        if license_name not in LICENSES:
+            continue
+        title = str(item.get("title") or "")
+        description = str(item.get("description") or "")
+        if not image_metadata_allowed(title, description):
+            continue
+        images = item.get("image_url") or item.get("image_urls") or []
+        if isinstance(images, str):
+            images = [images]
+        image_url = next((value for value in reversed(images) if isinstance(value, str) and value.startswith("https://")), "")
+        if not image_url:
+            continue
+        creator = item.get("contributor") or item.get("creator") or ""
+        if isinstance(creator, list):
+            creator = ", ".join(str(value) for value in creator)
+        if license_name.startswith(("CC BY", "CC BY-SA")) and not creator:
+            continue
+        out.append({
+            "title": title, "url": image_url, "page": item.get("url") or item.get("id"),
+            "license": license_name, "licenseUrl": rights, "artist": str(creator),
+            "redistributable": True, "sourceType": "loc",
+        })
+        if len(out) >= 30:
+            break
+    return out
+
+
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
     params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
@@ -497,7 +580,7 @@ def main():
         stage_times={}
         stage_started=time.monotonic()
         text_future=submit_network(text_sources,s)
-        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,monoroll_candidates)
+        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,loc_candidates,monoroll_candidates)
         source_futures=[submit_network(fn,s) for fn in source_functions]
         text=text_future.result()
         stage_times["text_seconds"]=round(time.monotonic()-stage_started,2)
