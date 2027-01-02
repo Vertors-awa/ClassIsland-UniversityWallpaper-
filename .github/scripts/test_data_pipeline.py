@@ -109,6 +109,20 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(300.0, module.retry_after_seconds("300"))
         self.assertEqual(300.0, module.retry_after_seconds("900"))
         self.assertEqual(2.0, module.retry_after_seconds("not-a-date"))
+        # A test run must never sleep for a provider's multi-hour Retry-After value.
+        self.assertEqual(3.0, module.retry_after_seconds("77267", max_wait=3.0))
+        self.assertEqual(3.0, module.retry_after_seconds("900", max_wait=3.0))
+        self.assertEqual(3.0, module.retry_after_seconds(
+            "Wed, 21 Oct 2037 07:28:00 GMT", max_wait=3.0
+        ))
+
+    def test_sample_test_mode_uses_fast_fail_network_policy(self):
+        module = load_collector_module()
+        self.assertEqual(3.0, module.TEST_RETRY_AFTER_CAP_SECONDS)
+        self.assertEqual(5, module.TEST_CONNECT_TIMEOUT)
+        self.assertEqual(10, module.TEST_READ_TIMEOUT)
+        self.assertEqual(2, module.TEST_REQUEST_RETRIES)
+        self.assertEqual(3, module.retry_after_seconds("77267", max_wait=module.TEST_RETRY_AFTER_CAP_SECONDS))
 
     def test_rate_limit_cooldown_is_shared_by_all_requests_to_a_host(self):
         module = load_collector_module()
