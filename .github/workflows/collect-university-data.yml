@@ -7,8 +7,6 @@ on:
         required: true
         default: "key-003,key-007,key-062,key-073,key-090"
         type: string
-  push:
-    branches: [main]
   schedule:
     - cron: "17 2 * * *"
 permissions:
