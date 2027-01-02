@@ -448,8 +448,9 @@ def loc_candidates(school):
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
     params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
-              "license": "cc0,by,by-sa,pdm", "page_size": 30}
-    # Openverse supports anonymous API access; do not require or read credentials.
+              "license": "cc0,by,by-sa,pdm", "page_size": 20}
+    # Anonymous Openverse requests are capped at 20 results per page.
+    # Keep the limit explicit so future changes cannot silently reintroduce HTTP 401.
     data=get(api + "?" + requests.compat.urlencode(params)).json()
     out=[]
     for item in data.get("results",[]):
