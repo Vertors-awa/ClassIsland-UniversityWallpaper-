@@ -25,6 +25,9 @@ VISION_AUDIT_RECORDS = []
 # outdoor scenery are recognized even when the image contains no readable university
 # name. Keep explicit exclusion classes for posters, portraits and non-photo graphics.
 VISION_PROMPT_VERSION = "campus-v3"
+VISION_AUDIT_PROFILE = os.environ.get("CAMPUS_VISION_PROFILE", "strict").strip().lower()
+if VISION_AUDIT_PROFILE not in {"strict", "relaxed"}:
+    raise ValueError(f"unsupported CAMPUS_VISION_PROFILE: {VISION_AUDIT_PROFILE}")
 VISION_LABELS = [
     "A real outdoor photograph of a school or university campus: academic buildings, lecture halls, teaching buildings, libraries, dormitories, campus roads, plazas, lawns or the grounds around the buildings.",
     "A close-up photo mainly showing a school name, university sign, gate lettering, building nameplate, logo board or other readable campus signage.",
@@ -37,19 +40,38 @@ VISION_LABELS = [
 ]
 
 def classify_vision_scores(scores):
-    """Conservative SigLIP decision; uncertain images are not auto-published."""
+    """Classify SigLIP scores using a strict production or relaxed sample profile.
+
+    SigLIP's sigmoid outputs in the previous five-school run were around 1e-6 to
+    1e-2, so the former 0.32/0.42 absolute thresholds were not calibrated to this
+    model/prompt pair and sent every candidate to review. The relaxed profile uses
+    a low campus floor plus a relative negative-class guard. It is enabled only for
+    isolated manual samples; scheduled production collection remains strict.
+    """
     if len(scores) != len(VISION_LABELS):
         return "review", "invalid-model-output"
-    campus = max(float(scores[0]), float(scores[5]))
+    values = [float(value) for value in scores]
+    if any(not (0.0 <= value <= 1.0) for value in values):
+        return "review", "invalid-model-output"
+    campus = max(values[0], values[5])
     negative = {
-        "signage": float(scores[1]),
-        "poster_or_banner": float(scores[2]),
-        "people_or_portrait": float(scores[3]),
-        "indoor_scene": float(scores[4]),
-        "unrelated_scene": float(scores[6]),
-        "graphic_or_collage": float(scores[7]),
+        "signage": values[1],
+        "poster_or_banner": values[2],
+        "people_or_portrait": values[3],
+        "indoor_scene": values[4],
+        "unrelated_scene": values[6],
+        "graphic_or_collage": values[7],
     }
     strongest_name, strongest = max(negative.items(), key=lambda item: item[1])
+    if VISION_AUDIT_PROFILE == "relaxed":
+        # Calibrated against the observed campus-v3 sample score range.
+        # Strong competing non-campus evidence still blocks automatic acceptance.
+        reject_floor = max(0.0005, campus * 2.0)
+        if strongest >= reject_floor:
+            return "reject", strongest_name
+        if campus >= 0.00005:
+            return "pass", "campus-scene-relaxed"
+        return "review", "below-relaxed-campus-floor"
     if strongest >= 0.42 and strongest >= campus + 0.08:
         return "reject", strongest_name
     if campus >= 0.32 and strongest < campus + 0.08:
@@ -986,7 +1008,7 @@ def main():
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
         "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
         "imageSourceErrorsBySource":image_source_errors_by_source,
-        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"promptVersion":VISION_PROMPT_VERSION if VISION_MODEL_ENABLED else None,"decisions":VISION_AUDIT_COUNTS},"visionAudit":VISION_AUDIT_RECORDS,
+        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"promptVersion":VISION_PROMPT_VERSION if VISION_MODEL_ENABLED else None,"profile":VISION_AUDIT_PROFILE,"decisionVersion":"campus-v3-thresholds-v2","decisions":VISION_AUDIT_COUNTS},"visionAudit":VISION_AUDIT_RECORDS,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
