@@ -211,6 +211,15 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual("CC0", result[0]["license"])
         self.assertTrue(result[0]["redistributable"])
 
+
+    def test_wallpaper_filter_requires_hd_resolution_and_visual_deduplication(self):
+        source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        self.assertIn('if w<1280 or h<720: return None', source)
+        self.assertIn('def perceptual_image_hash(', source)
+        self.assertIn('def remove_visual_duplicates(', source)
+        self.assertIn('unique_images = remove_visual_duplicates(', source)
+        self.assertIn('campus-filter-v4', source)
+
     def test_openverse_anonymous_page_size_never_exceeds_twenty(self):
         source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
         body = source[source.index('def openverse_candidates('):source.index('_MONOROLL_CACHE = None')]
@@ -226,8 +235,8 @@ class CatalogTests(unittest.TestCase):
 
     def test_existing_image_filter_version_and_metadata_gate(self):
         source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
-        self.assertIn('campus-filter-v3', source)
-        self.assertNotIn('campus-filter-v2": return True', source)
+        self.assertIn('campus-filter-v4', source)
+        self.assertNotIn('campus-filter-v3" and expected_sha: return True', source)
         module=load_collector_module()
         self.assertFalse(module.image_metadata_allowed('Library interior'))
         self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
@@ -244,14 +253,14 @@ class CatalogTests(unittest.TestCase):
 
     def test_retained_images_receive_current_filter_version(self):
         source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
-        self.assertIn('retained["filterVersion"]="campus-filter-v3"', source)
-        self.assertNotIn('retained["filterVersion"]="campus-filter-v2"', source)
+        self.assertIn('retained["filterVersion"]="campus-filter-v4"', source)
+        self.assertNotIn('retained["filterVersion"]="campus-filter-v3"', source)
 
     def test_v3_fast_path_requires_matching_sha256(self):
         module = load_collector_module()
 
         class ValidImage:
-            size = (640, 360)
+            size = (1920, 1080)
             mode = "RGB"
             def verify(self):
                 pass
