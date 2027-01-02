@@ -33,7 +33,11 @@ NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(8)
 HOST_RATE_LOCK = threading.Lock()
 HOST_LOCKS = {}
 HOST_LAST_REQUEST = {}
-HOST_MIN_INTERVAL = 1.0
+# Conservative global pacing across concurrent schools, especially for Wikimedia.
+HOST_MIN_INTERVAL = 2.0
+REQUEST_CONNECT_TIMEOUT = 10
+REQUEST_READ_TIMEOUT = 25
+REQUEST_RETRIES = 3
 CPU_PROCESSING = threading.Semaphore(CPU_WORKERS)
 
 def submit_network(fn, *args):
@@ -87,45 +91,64 @@ def retry_after_seconds(value):
             return 2.0
 
 
-def get(url, timeout=12, headers=None):
+def get(url, timeout=REQUEST_READ_TIMEOUT, headers=None):
+    """Fetch HTTPS resources with bounded retries, per-host pacing and redirect validation."""
     current = url
     with requests.Session() as session:
-        # Match the collector's direct-network behavior; do not silently use runner proxy variables.
+        # Do not silently inherit arbitrary runner proxy settings.
         session.trust_env = False
         session.headers.update(HEADERS)
         if headers:
             session.headers.update(headers)
-        for _ in range(4):
+        for redirect_index in range(4):
             host = urlparse(current).hostname or ""
             with HOST_RATE_LOCK:
                 host_lock = HOST_LOCKS.setdefault(host, threading.Lock())
-            for attempt in range(2):
-                # Keep the per-host lock through the actual request. Releasing it before
-                # session.get() allowed several worker threads to burst against one API.
+            response = None
+            last_error = None
+            for attempt in range(REQUEST_RETRIES):
                 with host_lock:
                     wait = max(0.0, HOST_MIN_INTERVAL - (time.monotonic() - HOST_LAST_REQUEST.get(host, 0.0)))
                     if wait:
                         time.sleep(wait)
-                    with NETWORK_REQUEST_SLOTS:
-                        validate_public_url(current)
-                        request_started = time.monotonic()
-                        response = session.get(current, timeout=(5, min(timeout, 12)), allow_redirects=False)
-                    HOST_LAST_REQUEST[host] = time.monotonic()
-                if response.status_code in (429, 500, 502, 503, 504) and attempt < 1:
+                    try:
+                        with NETWORK_REQUEST_SLOTS:
+                            validate_public_url(current)
+                            request_started = time.monotonic()
+                            response = session.get(
+                                current,
+                                timeout=(REQUEST_CONNECT_TIMEOUT, max(REQUEST_READ_TIMEOUT, min(timeout, 60))),
+                                allow_redirects=False,
+                            )
+                        HOST_LAST_REQUEST[host] = time.monotonic()
+                    except (requests.ConnectionError, requests.Timeout, OSError) as exc:
+                        HOST_LAST_REQUEST[host] = time.monotonic()
+                        last_error = exc
+                        if attempt + 1 >= REQUEST_RETRIES:
+                            raise
+                        time.sleep(min(8.0, 2.0 ** attempt))
+                        continue
+                if response.status_code in (429, 500, 502, 503, 504) and attempt + 1 < REQUEST_RETRIES:
                     delay = retry_after_seconds(response.headers.get("Retry-After"))
                     response.close()
                     time.sleep(delay)
                     continue
                 break
+            if response is None:
+                if last_error:
+                    raise last_error
+                raise requests.ConnectionError(f"request failed without response: {host}")
             if response.is_redirect:
                 location = response.headers.get("Location")
                 response.close()
                 if not location:
                     raise ValueError("redirect response has no Location header")
                 current = urljoin(current, location)
+                if urlparse(current).scheme != "https":
+                    raise ValueError("redirected to non-HTTPS URL")
                 continue
             if response.status_code >= 400:
-                body = re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[redacted]", response.text[:1000])
+                body = re.sub(r"(?i)(bearer\\s+)[^\\s\\\"']+", r"\\1[redacted]", response.text[:1000])
                 details = {
                     "status": response.status_code,
                     "host": host,
@@ -138,11 +161,9 @@ def get(url, timeout=12, headers=None):
                 }
                 response.close()
                 raise requests.HTTPError("HTTP request failed: " + json.dumps(details, ensure_ascii=False))
-            if urlparse(response.url).scheme != "https":
-                response.close()
-                raise ValueError("redirected to non-HTTPS URL")
             return response
     raise ValueError("too many HTTPS redirects")
+
 
 def load_schools():
     obj = json.loads((ROOT / "Data/key-universities.json").read_text("utf-8"))
