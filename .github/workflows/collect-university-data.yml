@@ -1,6 +1,8 @@
 name: Collect and screen university data
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   schedule:
     - cron: "17 2 * * *"
 permissions:
