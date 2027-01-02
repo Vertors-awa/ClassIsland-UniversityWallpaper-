@@ -17,7 +17,7 @@ ClassIsland 插件：按高校分类轮换校园壁纸，提供主体突出切�
 工作流：`.github/workflows/collect-university-data.yml`
 
 - 遍历现有 112 所高校；每校查询启用的资料来源，不因单校失败提前结束。
-- 图片来源包括已核验高校官网图片页、Wikimedia Commons、Openverse、Internet Archive、Library of Congress；新增 Flickr、Europeana 和 Smithsonian Open Access 可选 API 源。后三者分别通过 `FLICKR_API_KEY`、`EUROPEANA_API_KEY`、`SMITHSONIAN_API_KEY` 仓库 Actions Secrets 启用，未配置密钥时自动跳过，不影响其他来源。
+- 免 Key 图片来源包括 Wikimedia Commons、Openverse、Internet Archive、Library of Congress、Cleveland Museum of Art Open Access（仅 CC0 图片）和 Art Institute of Chicago（仅明确标记 Public Domain 的作品）；已核验高校官网图片页仅作候选发现。Flickr、Europeana 和 Smithsonian Open Access 为可选 API 源，分别通过 `FLICKR_API_KEY`、`EUROPEANA_API_KEY`、`SMITHSONIAN_API_KEY` 仓库 Actions Secrets 启用，未配置密钥时自动跳过。
 - Flickr 仅接收 CC0、CC BY、CC BY-SA 指定版本；Europeana 仅请求 `reusability=open` 并再次核验单条记录版权字段；Smithsonian 仅接收明确标记 CC0 的 Open Access 图片。所有来源继续执行校园相关性、人物/宣传物料、图片真实性、质量和再分发许可检查。
 - 文字来源包括百度百科、高校官网及现有高校目录；保存名称、所在地、精简简介、完整介绍和来源信息。
 - 图片下载每校最多 30 个候选；全局网络工作线程 16 个、并发 HTTP 请求最多 8 个；限制 HTTPS、DNS 公网地址和重定向目标，不使用环境代理。
