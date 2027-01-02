@@ -750,6 +750,7 @@ def validate_existing_image(path, item):
         return False
 
 def inspect_download(candidate, school, dest):
+    global VISION_AUDIT_SECONDS
     if not candidate.get("redistributable"): return None
     url=candidate.get("url","")
     if not url.startswith("https://") or BLOCK.search(url): return None
@@ -823,7 +824,6 @@ def inspect_download(candidate, school, dest):
                 image.save(sweep_path, "JPEG", quality=92, optimize=True)
                 sweep_file = str(sweep_path.relative_to(ROOT)).replace("\\", "/")
             with VISION_AUDIT_LOCK:
-                global VISION_AUDIT_SECONDS
                 VISION_AUDIT_SECONDS += vision_elapsed
                 for result in sweep:
                     bucket = VISION_SWEEP_COUNTS[f"{result['campusFloor']:.8f}"]
