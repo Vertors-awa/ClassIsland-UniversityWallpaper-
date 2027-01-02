@@ -76,7 +76,7 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('REQUEST_READ_TIMEOUT = 25', source)
         self.assertIn('REQUEST_RETRIES = 3', source)
         self.assertIn('except (requests.ConnectionError, requests.Timeout, OSError)', source)
-        self.assertIn('timeout=(REQUEST_CONNECT_TIMEOUT, max(REQUEST_READ_TIMEOUT, min(timeout, 60)))', source)
+        self.assertIn('timeout=(TEST_CONNECT_TIMEOUT if COLLECTION_TEST_MODE else REQUEST_CONNECT_TIMEOUT, min(TEST_READ_TIMEOUT, timeout) if COLLECTION_TEST_MODE else max(REQUEST_READ_TIMEOUT, min(timeout, 60)))', source)
         self.assertIn('timeout=45', source)
         self.assertIn('timeout=30', source)
         self.assertIn('timeout=3,check=True',source)
