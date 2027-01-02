@@ -22,6 +22,8 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('"personalUseCatalog"',source)
         self.assertIn('validate_existing_image',source)
         self.assertIn('+12',source)
+        self.assertIn('validate_public_url',source)
+        self.assertIn('address.is_global',source)
         campus=(ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8')
         self.assertIn('EnablePersonalUseOfficialImages',campus)
         self.assertIn('? FindMonoRollImagesAsync',campus)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collect public university photo metadata and separately licensed campus photos."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, time, shutil
+import argparse, hashlib, ipaddress, json, os, re, socket, time, shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
@@ -18,12 +18,39 @@ CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书�
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
 
+def validate_public_url(url):
+    parsed=urlparse(url)
+    if parsed.scheme!="https" or not parsed.hostname:
+        raise ValueError("only HTTPS sources are allowed")
+    host=parsed.hostname
+    try:
+        literal=ipaddress.ip_address(host)
+        addresses=[literal]
+    except ValueError:
+        records=socket.getaddrinfo(host,parsed.port or 443,type=socket.SOCK_STREAM)
+        addresses=[ipaddress.ip_address(record[4][0]) for record in records]
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("source resolves to a non-public IP address")
+
 def get(url, timeout=20):
-    r = requests.get(url, headers=HEADERS, timeout=timeout, allow_redirects=True)
-    r.raise_for_status()
-    if urlparse(r.url).scheme != "https":
-        raise ValueError("redirected to non-HTTPS URL")
-    return r
+    current=url
+    with requests.Session() as session:
+        session.trust_env=False
+        session.headers.update(HEADERS)
+        for _ in range(6):
+            validate_public_url(current)
+            response=session.get(current,timeout=timeout,allow_redirects=False)
+            if response.is_redirect:
+                location=response.headers.get("Location")
+                response.close()
+                if not location: raise ValueError("redirect response has no Location header")
+                current=urljoin(current,location)
+                continue
+            response.raise_for_status()
+            if urlparse(response.url).scheme!="https":
+                raise ValueError("redirected to non-HTTPS URL")
+            return response
+    raise ValueError("too many HTTPS redirects")
 
 def load_schools():
     obj = json.loads((ROOT / "Data/key-universities.json").read_text("utf-8"))
