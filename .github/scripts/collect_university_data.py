@@ -35,6 +35,11 @@ HOST_LOCKS = {}
 HOST_LAST_REQUEST = {}
 # Conservative global pacing across concurrent schools, especially for Wikimedia.
 HOST_MIN_INTERVAL = 2.0
+HOST_MIN_INTERVALS = {
+    "commons.wikimedia.org": 5.0,
+    "api.openverse.org": 5.0,
+}
+HOST_COOLDOWN_UNTIL = {}
 REQUEST_CONNECT_TIMEOUT = 10
 REQUEST_READ_TIMEOUT = 25
 REQUEST_RETRIES = 3
@@ -75,20 +80,35 @@ def validate_public_url(url):
     if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("source resolves to a non-public IP address")
 
-def retry_after_seconds(value):
-    """Parse Retry-After as delta-seconds or an HTTP-date; cap waits to keep jobs bounded."""
+def retry_after_seconds(value, default=2.0):
+    """Parse Retry-After seconds or HTTP-date; cap one cooldown at five minutes."""
     if not value:
-        return 2.0
+        return float(default)
     try:
-        return min(30.0, max(1.0, float(value)))
+        return min(300.0, max(1.0, float(value)))
     except (TypeError, ValueError):
         try:
             target = parsedate_to_datetime(value)
             if target.tzinfo is None:
                 target = target.replace(tzinfo=timezone.utc)
-            return min(30.0, max(1.0, (target - datetime.now(timezone.utc)).total_seconds()))
+            return min(300.0, max(1.0, (target - datetime.now(timezone.utc)).total_seconds()))
         except (TypeError, ValueError, OverflowError):
-            return 2.0
+            return float(default)
+
+
+def host_wait_seconds(host, now=None):
+    """Return remaining per-host minimum interval or shared Retry-After cooldown."""
+    now = time.monotonic() if now is None else now
+    interval = HOST_MIN_INTERVALS.get(host, HOST_MIN_INTERVAL)
+    interval_wait = interval - (now - HOST_LAST_REQUEST.get(host, 0.0))
+    cooldown_wait = HOST_COOLDOWN_UNTIL.get(host, 0.0) - now
+    return max(0.0, interval_wait, cooldown_wait)
+
+
+def extend_host_cooldown(host, delay, now=None):
+    """Publish a host-wide cooldown so concurrent workers cannot bypass Retry-After."""
+    now = time.monotonic() if now is None else now
+    HOST_COOLDOWN_UNTIL[host] = max(HOST_COOLDOWN_UNTIL.get(host, 0.0), now + max(0.0, delay))
 
 
 def get(url, timeout=REQUEST_READ_TIMEOUT, headers=None):
@@ -108,7 +128,7 @@ def get(url, timeout=REQUEST_READ_TIMEOUT, headers=None):
             last_error = None
             for attempt in range(REQUEST_RETRIES):
                 with host_lock:
-                    wait = max(0.0, HOST_MIN_INTERVAL - (time.monotonic() - HOST_LAST_REQUEST.get(host, 0.0)))
+                    wait = host_wait_seconds(host)
                     if wait:
                         time.sleep(wait)
                     try:
@@ -128,11 +148,14 @@ def get(url, timeout=REQUEST_READ_TIMEOUT, headers=None):
                             raise
                         time.sleep(min(8.0, 2.0 ** attempt))
                         continue
-                if response.status_code in (429, 500, 502, 503, 504) and attempt + 1 < REQUEST_RETRIES:
-                    delay = retry_after_seconds(response.headers.get("Retry-After"))
-                    response.close()
-                    time.sleep(delay)
-                    continue
+                if response.status_code in (429, 500, 502, 503, 504):
+                    fallback = (15.0 * (2 ** attempt)) if response.status_code == 429 else (2.0 ** attempt)
+                    delay = retry_after_seconds(response.headers.get("Retry-After"), default=fallback)
+                    extend_host_cooldown(host, delay)
+                    if attempt + 1 < REQUEST_RETRIES:
+                        response.close()
+                        response = None
+                        continue
                 break
             if response is None:
                 if last_error:
