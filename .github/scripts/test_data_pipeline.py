@@ -55,8 +55,13 @@ class CatalogTests(unittest.TestCase):
         source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
         for keyword in ('二维码','校徽','校标','logo','Public domain','CC BY-SA','pytesseract','PROMO =','qualityScore','filterVersion'):
             self.assertIn(keyword,source)
-        for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates'):
+        for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates','flickr_candidates','europeana_candidates'):
             self.assertIn(source_name,source)
+        self.assertIn('"sourceStatuses"',source)
+        self.assertIn('"imageSourceStatusCounts"',source)
+        self.assertIn('OPENVERSE_CLIENT_ID',source)
+        self.assertIn('FLICKR_API_KEY',source)
+        self.assertIn('EUROPEANA_API_KEY',source)
         self.assertIn('"personalUseCatalog"',source)
         self.assertIn('validate_existing_image',source)
         self.assertIn('+12',source)
