@@ -262,19 +262,39 @@ def commons_candidates(school):
                     "license":license_name,"licenseUrl":meta.get("LicenseUrl",{}).get("value",""),"artist":artist,"redistributable":True,"sourceType":"wikimedia-commons"})
     return out
 
+_OPENVERSE_TOKEN = None
+_OPENVERSE_TOKEN_EXPIRES = 0
+_OPENVERSE_TOKEN_LOCK = threading.Lock()
+
+def openverse_access_token():
+    global _OPENVERSE_TOKEN, _OPENVERSE_TOKEN_EXPIRES
+    client_id=os.environ.get("OPENVERSE_CLIENT_ID","").strip()
+    client_secret=os.environ.get("OPENVERSE_CLIENT_SECRET","").strip()
+    if not client_id or not client_secret: return ""
+    with _OPENVERSE_TOKEN_LOCK:
+        if _OPENVERSE_TOKEN and _OPENVERSE_TOKEN_EXPIRES > time.time()+60:
+            return _OPENVERSE_TOKEN
+        endpoint="https://api.openverse.org/v1/auth_tokens/token/"
+        validate_public_url(endpoint)
+        with requests.Session() as session:
+            session.trust_env=False
+            session.headers.update(HEADERS)
+            with NETWORK_REQUEST_SLOTS:
+                response=session.post(endpoint,
+                    data={"client_id":client_id,"client_secret":client_secret,"grant_type":"client_credentials"},
+                    timeout=(10,20))
+            response.raise_for_status()
+        payload=response.json()
+        _OPENVERSE_TOKEN=payload["access_token"]
+        _OPENVERSE_TOKEN_EXPIRES=time.time()+int(payload.get("expires_in",3600))
+        return _OPENVERSE_TOKEN
+
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
     params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
               "license": "cc0,by,by-sa,pdm", "page_size": 30}
-    headers={}
-    client_id=os.environ.get("OPENVERSE_CLIENT_ID","").strip()
-    client_secret=os.environ.get("OPENVERSE_CLIENT_SECRET","").strip()
-    if client_id and client_secret:
-        token=requests.post("https://api.openverse.org/v1/auth_tokens/token/",
-            data={"client_id":client_id,"client_secret":client_secret,"grant_type":"client_credentials"},
-            headers={"User-Agent":HEADERS["User-Agent"]},timeout=(10,20))
-        token.raise_for_status()
-        headers["Authorization"]="Bearer "+token.json()["access_token"]
+    token=openverse_access_token()
+    headers={"Authorization":"Bearer "+token} if token else {}
     data=get(api + "?" + requests.compat.urlencode(params), headers=headers).json()
     out=[]
     for item in data.get("results",[]):
