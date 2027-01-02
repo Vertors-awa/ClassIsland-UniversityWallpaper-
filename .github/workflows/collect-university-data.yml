@@ -7,6 +7,8 @@ on:
         required: true
         default: "key-003,key-007,key-062,key-073,key-090"
         type: string
+  push:
+    branches: [main]
   schedule:
     - cron: "17 2 * * *"
 permissions:
@@ -35,18 +37,18 @@ jobs:
           gh release download wallpaper-data-latest --dir previous || true
           python .github/scripts/restore_previous_release.py previous previous/unpacked
       - name: Collect selected sample universities
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'schedule'
         run: >-
           python .github/scripts/collect_university_data.py
-          --school-ids "${{ inputs.school_ids }}"
+          --school-ids "${{ inputs.school_ids || 'key-003,key-007,key-062,key-073,key-090' }}"
           --data-dir wallpaper-data-test
       - name: Collect all 112 universities
         if: github.event_name == 'schedule'
         run: python .github/scripts/collect_university_data.py --previous-dir previous/unpacked
       - name: Validate isolated sample
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'schedule'
         env:
-          REQUESTED_SCHOOL_IDS: ${{ inputs.school_ids }}
+          REQUESTED_SCHOOL_IDS: ${{ inputs.school_ids || 'key-003,key-007,key-062,key-073,key-090' }}
         run: |
           python - <<'PY'
           import json, os
@@ -84,7 +86,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ github.event_name == 'workflow_dispatch' && 'university-wallpaper-sample-test' || 'university-wallpaper-staging' }}
-          path: ${{ github.event_name == 'workflow_dispatch' && 'wallpaper-data-test/' || 'wallpaper-data/' }}
+          name: ${{ github.event_name != 'schedule' && 'university-wallpaper-sample-test' || 'university-wallpaper-staging' }}
+          path: ${{ github.event_name != 'schedule' && 'wallpaper-data-test/' || 'wallpaper-data/' }}
           if-no-files-found: error
           retention-days: 7
