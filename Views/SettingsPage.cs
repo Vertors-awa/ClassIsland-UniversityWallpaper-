@@ -201,7 +201,7 @@ public sealed class SettingsPage : SettingsPageBase
         actions.Children.Add(on); actions.Children.Add(off); root.Children.Add(actions);
         root.Children.Add(_status);
 
-        root.Children.Add(new TextBlock { Text = "主体突出素材与壁纸库", FontSize = 18, FontWeight = FontWeights.SemiBold });
+        root.Children.Add(new TextBlock { Text = "主体突出素材与壁纸库", FontSize = 18, FontWeight = FontWeight.SemiBold });
         root.Children.Add(new TextBlock
         {
             Text = "主体素材由 GitHub Actions 预处理并随资源包发布。插件不再下载或运行分割模型；没有主体素材时自动使用普通平滑淡化。",
