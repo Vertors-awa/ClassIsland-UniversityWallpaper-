@@ -533,23 +533,24 @@ class CatalogTests(unittest.TestCase):
     def test_sample_vision_threshold_sweep_is_monotonic_and_separate(self):
         module = load_collector_module()
         module.VISION_AUDIT_PROFILE = "relaxed"
-        scores = [0.000001] * len(module.VISION_LABELS)
-        scores[0] = 0.000020
-        scores[5] = 0.000015
+        scores = [0.24, 0.12, 0.08, 0.08, 0.08, 0.22, 0.10, 0.08]
         results = module.evaluate_vision_thresholds(scores)
         self.assertEqual(
-            [0.000005, 0.00001, 0.000025, 0.00005],
+            [0.18, 0.22, 0.26, 0.30],
             [item["campusFloor"] for item in results],
         )
         self.assertEqual(
             ["pass", "pass", "review", "review"],
             [item["verdict"] for item in results],
         )
-        # Strong negative evidence must reject at every relaxed floor.
-        scores[2] = 0.001
+        # Strong map/diagram evidence must reject at every relaxed floor.
+        graphic_scores = [0.24, 0.05, 0.04, 0.04, 0.04, 0.22, 0.07, 0.30]
         self.assertEqual(
             ["reject"] * 4,
-            [item["verdict"] for item in module.evaluate_vision_thresholds(scores)],
+            [item["verdict"] for item in module.evaluate_vision_thresholds(graphic_scores)],
         )
+        self.assertFalse(module.image_metadata_allowed("清华大学校园地图与校区平面图"))
+        self.assertFalse(module.image_metadata_allowed("University campus diagram"))
+        self.assertTrue(module.image_metadata_allowed("清华大学校园实景风光"))
 
 if __name__=='__main__': unittest.main()
