@@ -17,6 +17,22 @@ PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广�
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|campus|university|college|building|library", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
+# Network I/O is globally bounded; CPU-heavy OCR/QR inspection is separately throttled.
+NETWORK_WORKERS = 512
+CPU_WORKERS = min(2, os.cpu_count() or 2)
+NETWORK_POOL = None
+NETWORK_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
+CPU_PROCESSING = threading.Semaphore(CPU_WORKERS)
+
+def submit_network(fn, *args):
+    NETWORK_SLOTS.acquire()
+    try:
+        future = NETWORK_POOL.submit(fn, *args)
+    except Exception:
+        NETWORK_SLOTS.release()
+        raise
+    future.add_done_callback(lambda _: NETWORK_SLOTS.release())
+    return future
 
 def validate_public_url(url):
     parsed=urlparse(url)
@@ -261,20 +277,22 @@ def inspect_download(candidate, school, dest):
             if transparent > 0.12 and 0.72 <= w/max(1,h) <= 1.35: return None
         image=original.convert("RGB")
         # OCR rejects text-dense posters/screenshots while retaining ordinary campus signage.
-        try:
-            import pytesseract
-            data=pytesseract.image_to_data(image,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT)
-            words=[word.strip() for word,confidence in zip(data.get("text",[]),data.get("conf",[]))
-                   if word.strip() and float(confidence) >= 45]
-            if len(words) >= 48 and sum(len(word) for word in words) >= 180: return None
-        except Exception:
-            pass
-        # QR detection is an additional hard rejection when OpenCV is available.
-        try:
-            import cv2, numpy as np
-            detector=cv2.QRCodeDetector()
-            if detector.detect(np.array(image))[0]: return None
-        except ImportError: pass
+        # OCR and QR inspection are CPU-bound; never run more than CPU_WORKERS at once.
+        with CPU_PROCESSING:
+            try:
+                import pytesseract
+                data=pytesseract.image_to_data(image,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT)
+                words=[word.strip() for word,confidence in zip(data.get("text",[]),data.get("conf",[]))
+                       if word.strip() and float(confidence) >= 45]
+                if len(words) >= 48 and sum(len(word) for word in words) >= 180: return None
+            except Exception:
+                pass
+            # QR detection is an additional hard rejection when OpenCV is available.
+            try:
+                import cv2, numpy as np
+                detector=cv2.QRCodeDetector()
+                if detector.detect(np.array(image))[0]: return None
+            except ImportError: pass
         source_digest=hashlib.sha256(raw).hexdigest()
         path=dest/(source_digest+".jpg"); image.save(path,"JPEG",quality=92,optimize=True)
         file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
@@ -341,9 +359,8 @@ def main():
                 selected[retained["id"]]=retained
         new_selected={}
         fresh_candidates=[x for x in candidates if x.get("redistributable") and x.get("url") not in old_urls]
-        with ThreadPoolExecutor(max_workers=10) as pool:
-            futures=[pool.submit(inspect_download,c,s,images) for c in fresh_candidates]
-            for f in as_completed(futures):
+        futures=[submit_network(inspect_download,c,s,images) for c in fresh_candidates]
+        for f in as_completed(futures):
                 item=f.result()
                 if item and item["id"] not in selected: new_selected[item["id"]]=item
         gallery=sorted(selected.values(),key=lambda x:x.get("qualityScore",0),reverse=True)[:10]
@@ -372,11 +389,16 @@ def main():
             records.append({"id":sid,"name":s["name"],"province":s.get("province") or "", "location":s.get("location") or "",
                             "projects":s.get("projects",[]),"officialHomepage":s.get("officialHomepage") or "", "description":"wallpaper-data/universities/"+sid+"/description.json",
                             "images":gallery})
-    # Six schools in parallel; each school can process ten licensed image candidates concurrently.
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures=[pool.submit(collect,school) for school in schools]
-        for future in as_completed(futures):
-            future.result()
+    # A single process-wide pool caps network/download work at 512 across all schools.
+    # The bounded semaphore also caps queued + running work; OCR/QR CPU work stays separately limited.
+    global NETWORK_POOL
+    with ThreadPoolExecutor(max_workers=NETWORK_WORKERS) as network_pool:
+        NETWORK_POOL = network_pool
+        with ThreadPoolExecutor(max_workers=6) as school_pool:
+            futures=[school_pool.submit(collect,school) for school in schools]
+            for future in as_completed(futures):
+                future.result()
+        NETWORK_POOL = None
     index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records,"personalUseCatalog":personal_records}
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
     (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
