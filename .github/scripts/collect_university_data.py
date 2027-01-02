@@ -68,11 +68,12 @@ def validate_public_url(url):
     if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("source resolves to a non-public IP address")
 
-def get(url, timeout=20):
+def get(url, timeout=20, headers=None):
     current=url
     with requests.Session() as session:
         session.trust_env=False
         session.headers.update(HEADERS)
+        if headers: session.headers.update(headers)
         for _ in range(6):
             host=urlparse(current).hostname or ""
             for attempt in range(4):
