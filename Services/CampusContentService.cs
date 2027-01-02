@@ -960,6 +960,12 @@ public sealed class CampusContentService
             candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License,
             candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired)));
         candidates.AddRange(monoTask.Result);
+        if (_customSources.Settings.Data.EnablePersonalUseOfficialImages)
+        {
+            candidates.AddRange(_publishedResources.GetSpecialCandidates(school.Id).Select(candidate =>
+                new LicensedImage(candidate.Title, candidate.Url, candidate.Page, candidate.License,
+                    candidate.LicenseUrl, candidate.Artist, candidate.Credit, "true")));
+        }
         candidates.AddRange(openverseTask.Result);
         candidates.AddRange(commonsTask.Result);
 

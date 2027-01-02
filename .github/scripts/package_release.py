@@ -19,6 +19,13 @@ def add_file(zf, relative, archive_name):
 
 def main():
     index=json.loads((STAGE/"index.json").read_text("utf-8"))
+    special_catalog=index.pop("personalUseCatalog", [])
+    special_index={
+        "schemaVersion": 1,
+        "generatedAt": index.get("generatedAt", 0),
+        "description": "Special-source index only. Image files are fetched from their original HTTPS sources after explicit user consent; this index does not grant redistribution rights.",
+        "universities": special_catalog,
+    }
     previous_path=STAGE/"previous-index.json"
     previous={}
     if previous_path.exists():
@@ -56,6 +63,7 @@ def main():
             changed.append(package.name)
     RELEASE.mkdir(parents=True,exist_ok=True)
     (RELEASE/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
+    (RELEASE/"special-index.json").write_text(json.dumps(special_index,ensure_ascii=False,indent=2),"utf-8")
     diagnostics=STAGE/"diagnostics.json"
     if diagnostics.exists(): (RELEASE/"diagnostics.json").write_bytes(diagnostics.read_bytes())
     (RELEASE/"changed-assets.txt").write_text("\n".join(changed)+("\n" if changed else ""),"utf-8")

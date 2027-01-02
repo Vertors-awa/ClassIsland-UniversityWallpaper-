@@ -31,6 +31,7 @@ public sealed class SettingsPage : SettingsPageBase
     private readonly TextBlock _status;
     private readonly ToggleSwitch _automaticSwitch;
     private readonly StackPanel _sourceList;
+    private bool _updatingPersonalOfficialSwitch;
 
     public SettingsPage(LessonWallpaperService service, PluginSettings settings, RemoteConfigurationService remoteConfiguration, WallpaperTransitionService transitions, PublishedResourceService publishedResources, CampusContentService campusContent)
     {
@@ -95,14 +96,54 @@ public sealed class SettingsPage : SettingsPageBase
             Content = "启用高校官网 / MonoRoll 等仅本机使用来源（无公开再分发许可或仅非商业许可）",
             IsChecked = _settings.Data.EnablePersonalUseOfficialImages
         };
-        personalOfficialSwitch.IsCheckedChanged += (_, _) =>
+        personalOfficialSwitch.IsCheckedChanged += async (_, _) =>
         {
-            _settings.Data.EnablePersonalUseOfficialImages = personalOfficialSwitch.IsChecked ?? false;
-            if (_settings.Data.EnablePersonalUseOfficialImages) _settings.Data.UsePersonalUseSourcesNextRefresh = true;
-            _settings.Save();
-            _status.Text = _settings.Data.EnablePersonalUseOfficialImages
-                ? "已允许从公开的高校官网及省级招考平台提取校园图片；仅保存在本机作为个人壁纸，不会上传或再分发。仍会跳过页面明确禁止下载/转载的内容，并保留来源记录。"
-                : "高校官网及省级招考平台图片来源已关闭。";
+            if (_updatingPersonalOfficialSwitch) return;
+            if (personalOfficialSwitch.IsChecked != true)
+            {
+                _settings.Data.EnablePersonalUseOfficialImages = false;
+                _settings.Save();
+                _status.Text = "特殊来源已关闭；本地已缓存壁纸不会删除。";
+                return;
+            }
+
+            if (!_settings.Data.SpecialResourceDisclaimerAccepted)
+            {
+                var accepted = await ShowSpecialResourceDisclaimerAsync();
+                if (!accepted)
+                {
+                    _updatingPersonalOfficialSwitch = true;
+                    personalOfficialSwitch.IsChecked = false;
+                    _updatingPersonalOfficialSwitch = false;
+                    _status.Text = "未同意免责声明，特殊资源保持关闭，未下载特殊资源索引。";
+                    return;
+                }
+                _settings.Data.SpecialResourceDisclaimerAccepted = true;
+                _settings.Save();
+            }
+
+            personalOfficialSwitch.IsEnabled = false;
+            try
+            {
+                _status.Text = "已同意免责声明，正在获取独立特殊资源索引…";
+                var result = await _publishedResources.RefreshSpecialIndexNowAsync();
+                if (!result.Success)
+                {
+                    _updatingPersonalOfficialSwitch = true;
+                    personalOfficialSwitch.IsChecked = false;
+                    _updatingPersonalOfficialSwitch = false;
+                    _settings.Data.EnablePersonalUseOfficialImages = false;
+                    _settings.Save();
+                    _status.Text = result.Status + "；特殊来源保持关闭。";
+                    return;
+                }
+
+                _settings.Data.EnablePersonalUseOfficialImages = true;
+                _settings.Data.UsePersonalUseSourcesNextRefresh = true;
+                _settings.Save();
+                _status.Text = result.Status + " 已启用特殊来源；图片按需从原始来源获取并仅缓存于本机。";
+            }
+            finally { personalOfficialSwitch.IsEnabled = true; }
         };
         root.Children.Add(personalOfficialSwitch);
 
@@ -701,6 +742,43 @@ public sealed class SettingsPage : SettingsPageBase
             row.Children.Add(enabled); row.Children.Add(up); row.Children.Add(down); row.Children.Add(remove);
             _sourceList.Children.Add(row);
         }
+    }
+
+    private async Task<bool> ShowSpecialResourceDisclaimerAsync()
+    {
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        if (owner is null) return false;
+
+        var dialog = new Window
+        {
+            Title = "特殊图片来源免责声明",
+            Width = 560,
+            Height = 360,
+            CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
+        };
+        var content = new StackPanel { Margin = new Thickness(22), Spacing = 14 };
+        content.Children.Add(new TextBlock
+        {
+            Text = "特殊来源图片可能未明确标注公开再分发许可，或仅允许非商业使用。启用后，插件将下载特殊资源索引，并尝试从原始网站获取图片，仅供个人本地壁纸使用。用户应自行确认图片来源及使用权限；本功能不代表图片已获得再分发授权。明确禁止下载或使用的图片仍会被跳过。",
+            TextWrapping = TextWrapping.Wrap
+        });
+        content.Children.Add(new TextBlock
+        {
+            Text = "未获授权的图片不会被复制到公开资源包。启用此功能不代表取得图片权利人的授权。",
+            TextWrapping = TextWrapping.Wrap,
+            FontWeight = FontWeight.SemiBold
+        });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10 };
+        var cancel = new Button { Content = "不同意", MinWidth = 100 };
+        var agree = new Button { Content = "同意并继续", MinWidth = 120 };
+        cancel.Click += (_, _) => dialog.Close(false);
+        agree.Click += (_, _) => dialog.Close(true);
+        actions.Children.Add(cancel);
+        actions.Children.Add(agree);
+        content.Children.Add(actions);
+        dialog.Content = content;
+        return await dialog.ShowDialog<bool>(owner);
     }
 
     private void Move(SourceDefinition source, int delta)

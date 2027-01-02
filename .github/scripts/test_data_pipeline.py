@@ -72,13 +72,21 @@ class CatalogTests(unittest.TestCase):
             index={"schemaVersion":1,"generatedAt":1,"universityCount":1,"universities":[{
                 "id":"u1","name":"测试大学","description":"wallpaper-data/universities/u1/description.json",
                 "images":[{"id":"image-a","file":"wallpaper-data/universities/u1/images/image-a.jpg","sha256":"a"*64}]
-            }]}
+            }],"personalUseCatalog":[{"id":"u1","name":"测试大学","candidates":[
+                {"title":"来源图片","url":"https://origin.example/image.jpg","page":"https://origin.example/campus","license":"undocumented","redistributable":False}
+            ]}]}
             (stage/'index.json').write_text(json.dumps(index),encoding='utf-8')
             module.ROOT=root; module.STAGE=stage; module.RELEASE=root/'release'; module.SCHOOLS=module.RELEASE/'schools'
             module.main()
             result=json.loads((module.RELEASE/'index.json').read_text(encoding='utf-8'))
             school=result['universities'][0]
             archive=module.SCHOOLS/school['packageAsset']
+            self.assertTrue((module.RELEASE/'special-index.json').is_file())
+            public_index=json.loads((module.RELEASE/'index.json').read_text(encoding='utf-8'))
+            self.assertNotIn('personalUseCatalog',public_index)
+            special_index=json.loads((module.RELEASE/'special-index.json').read_text(encoding='utf-8'))
+            self.assertEqual(1,special_index['schemaVersion'])
+            self.assertEqual('https://origin.example/image.jpg',special_index['universities'][0]['candidates'][0]['url'])
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),school['packageSha256'])
             self.assertEqual(archive.stat().st_size,school['packageSizeBytes'])
             with zipfile.ZipFile(archive) as zf:
@@ -98,5 +106,12 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('workflow_run',process)
         self.assertIn('package_release.py',process)
         self.assertIn('wallpaper-data-latest',process)
+        self.assertIn('wallpaper-data-special-latest',process)
+        service=(ROOT/'Services/PublishedResourceService.cs').read_text(encoding='utf-8')
+        self.assertIn('RefreshSpecialIndexNowAsync',service)
+        self.assertIn('SpecialResourceDisclaimerAccepted', (ROOT/'Services/PluginSettings.cs').read_text(encoding='utf-8'))
+        page=(ROOT/'Views/SettingsPage.cs').read_text(encoding='utf-8')
+        self.assertIn('ShowSpecialResourceDisclaimerAsync',page)
+        self.assertIn('同意并继续',page)
 
 if __name__=='__main__': unittest.main()

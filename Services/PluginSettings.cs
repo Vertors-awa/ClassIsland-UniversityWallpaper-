@@ -34,7 +34,15 @@ public sealed class PluginSettings
         {
             Data.Sources.Add(new SourceDefinition { Name = "Wikimedia Commons（可选）", Kind = "builtin", Endpoint = "https://commons.wikimedia.org/w/api.php", Enabled = false, IsBuiltIn = true, Order = 100 });
         }
-        if (migratedInitialPull) Save();
+        // Existing installations must explicitly accept the special-source disclaimer
+        // before any undocumented/non-redistributable source is enabled.
+        var migratedSpecialConsent = false;
+        if (Data.EnablePersonalUseOfficialImages && !Data.SpecialResourceDisclaimerAccepted)
+        {
+            Data.EnablePersonalUseOfficialImages = false;
+            migratedSpecialConsent = true;
+        }
+        if (migratedInitialPull || migratedSpecialConsent) Save();
     }
 
     private static bool HasExistingPairedWallpaper(string configFolder)
@@ -85,6 +93,7 @@ public sealed class PluginSettingsData
     public bool EnableProvincialAdmissionsSources { get; set; } = true;
     // User-approved local-only use of public university/admissions-page images; never redistribute.
     public bool EnablePersonalUseOfficialImages { get; set; } = false;
+    public bool SpecialResourceDisclaimerAccepted { get; set; } = false;
     public bool UsePersonalUseSourcesNextRefresh { get; set; } = true;
     // University categories are independently selectable; 985 takes precedence over 211.
     public bool Show985Universities { get; set; } = true;

@@ -72,3 +72,8 @@ jobs:
           else
             gh release create wallpaper-data-latest release/index.json release/diagnostics.json release/schools/*.zip --title "University Wallpaper Data (latest)" --notes "Incremental per-university archives; the index includes package SHA-256 and size."
           fi
+          if gh release view wallpaper-data-special-latest >/dev/null 2>&1; then
+            gh release upload wallpaper-data-special-latest release/special-index.json --clobber
+          else
+            gh release create wallpaper-data-special-latest release/special-index.json --title "University Wallpaper Special Source Index (latest)" --notes "Index metadata only. It contains source references, not unlicensed image files. Users must explicitly accept the in-plugin disclaimer before fetching this index."
+          fi

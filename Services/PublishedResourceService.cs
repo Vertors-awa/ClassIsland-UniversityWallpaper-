@@ -10,12 +10,15 @@ namespace ClassIsland.UniversityWallpaper.Services;
 public sealed record PublishedWallpaper(string ResourceId, string ImagePath, string MetadataPath,
     string UniversityName, string Location, string Description, string FullDescription, string Title, string SourcePage,
     string License, string Artist);
+public sealed record SpecialResourceCandidate(string Title, string Url, string Page, string License,
+    string LicenseUrl, string Artist, string Credit, string SourceType);
 
 /// <summary>Downloads the small release index and lazily fetches hash-verified per-university packages.</summary>
 public sealed class PublishedResourceService : BackgroundService
 {
     private const string IndexUrl = "https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/releases/download/wallpaper-data-latest/index.json";
     private const string AssetBaseUrl = "https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/releases/download/wallpaper-data-latest/";
+    private const string SpecialIndexUrl = "https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/releases/download/wallpaper-data-special-latest/special-index.json";
     private const int MaxIndexBytes = 8 * 1024 * 1024;
     private const int MaxPackageBytes = 512 * 1024 * 1024;
     private readonly string _dataFolder;
@@ -23,6 +26,7 @@ public sealed class PublishedResourceService : BackgroundService
     private readonly string _wallpapersFolder;
     private readonly string _statePath;
     private readonly string _indexPath;
+    private readonly string _specialIndexPath;
     private readonly PluginSettings _settings;
     private readonly ILogger<PublishedResourceService> _logger;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
@@ -37,6 +41,7 @@ public sealed class PublishedResourceService : BackgroundService
         _wallpapersFolder = Path.Combine(options.ConfigFolder, "Wallpapers");
         _statePath = Path.Combine(options.ConfigFolder, "published-gallery-state.json");
         _indexPath = Path.Combine(_dataFolder, "index.json");
+        _specialIndexPath = Path.Combine(_dataFolder, "special-index.json");
         _settings = settings;
         _logger = logger;
         Directory.CreateDirectory(_schoolCacheFolder);
@@ -45,6 +50,75 @@ public sealed class PublishedResourceService : BackgroundService
 
     public string Status => _status;
     public DateTime? LastSuccessfulUpdateUtc => _lastSuccessfulUpdateUtc;
+
+    public async Task<(bool Success, string Status)> RefreshSpecialIndexNowAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var bytes = await SafeHttp.GetBytesAsync(SpecialIndexUrl, MaxIndexBytes, cancellationToken, requireImage: false);
+            using var document = JsonDocument.Parse(bytes);
+            if (!document.RootElement.TryGetProperty("schemaVersion", out var schema) || schema.GetInt32() != 1 ||
+                !document.RootElement.TryGetProperty("universities", out var universities) ||
+                universities.ValueKind != JsonValueKind.Array)
+                throw new InvalidDataException("特殊资源索引结构无效。");
+
+            var candidateCount = 0;
+            foreach (var school in universities.EnumerateArray())
+            {
+                if (!school.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("特殊资源索引缺少候选列表。");
+                foreach (var candidate in candidates.EnumerateArray())
+                {
+                    var url = ReadString(candidate, "url");
+                    var page = ReadString(candidate, "page");
+                    if (Uri.TryCreate(url, UriKind.Absolute, out var imageUri) && imageUri.Scheme == Uri.UriSchemeHttps &&
+                        Uri.TryCreate(page, UriKind.Absolute, out var pageUri) && pageUri.Scheme == Uri.UriSchemeHttps)
+                        candidateCount++;
+                }
+            }
+
+            var temporary = _specialIndexPath + ".tmp";
+            await File.WriteAllBytesAsync(temporary, bytes, cancellationToken);
+            File.Move(temporary, _specialIndexPath, true);
+            return (true, $"特殊资源索引获取成功：{universities.GetArrayLength()} 所高校，{candidateCount} 个来源候选。图片将在启用后按需从原始来源获取；未授权图片不会由公开资源包分发。");
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            var cached = File.Exists(_specialIndexPath) ? "；保留上一次有效特殊索引" : "；尚无本地特殊索引缓存";
+            return (false, "特殊资源索引获取失败：" + ex.Message + cached);
+        }
+    }
+
+    public IReadOnlyList<SpecialResourceCandidate> GetSpecialCandidates(string schoolId)
+    {
+        if (!File.Exists(_specialIndexPath)) return Array.Empty<SpecialResourceCandidate>();
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllBytes(_specialIndexPath));
+            if (!document.RootElement.TryGetProperty("universities", out var schools)) return Array.Empty<SpecialResourceCandidate>();
+            foreach (var school in schools.EnumerateArray())
+            {
+                if (!string.Equals(ReadString(school, "id"), schoolId, StringComparison.OrdinalIgnoreCase) ||
+                    !school.TryGetProperty("candidates", out var candidates) || candidates.ValueKind != JsonValueKind.Array)
+                    continue;
+                var result = new List<SpecialResourceCandidate>();
+                foreach (var item in candidates.EnumerateArray())
+                {
+                    var url = ReadString(item, "url");
+                    var page = ReadString(item, "page");
+                    if (!Uri.TryCreate(url, UriKind.Absolute, out var imageUri) || imageUri.Scheme != Uri.UriSchemeHttps ||
+                        !Uri.TryCreate(page, UriKind.Absolute, out var pageUri) || pageUri.Scheme != Uri.UriSchemeHttps)
+                        continue;
+                    result.Add(new SpecialResourceCandidate(ReadString(item, "title"), url, page,
+                        ReadString(item, "license"), ReadString(item, "licenseUrl"), ReadString(item, "artist"),
+                        ReadString(item, "credit"), ReadString(item, "sourceType")));
+                }
+                return result;
+            }
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "读取特殊资源索引失败。"); }
+        return Array.Empty<SpecialResourceCandidate>();
+    }
 
     public async Task<string> RefreshNowAsync(CancellationToken cancellationToken = default)
     {
