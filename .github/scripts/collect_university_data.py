@@ -478,9 +478,6 @@ def main():
                             "textSources":text["sources"],"textSourceErrors":text_errors,
                             "sourceErrors":source_errors,"stageTimes":stage_times,
                             "status":"ok" if gallery else "no-qualified-public-image"})
-                            "skippedDownloadCandidates":skipped_downloads,"qualifiedCount":len(gallery),
-                            "textSources":text["sources"],"sourceErrors":source_errors,"stageTimes":stage_times,
-                            "status":"ok" if gallery else "no-qualified-public-image"})
         with progress_lock:
             progress["completed"] += 1
             done=progress["completed"]
