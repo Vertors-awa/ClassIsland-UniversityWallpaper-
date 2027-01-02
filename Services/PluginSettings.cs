@@ -91,6 +91,13 @@ public sealed class PluginSettingsData
     public bool ShowOtherUniversities { get; set; } = true;
     // Remote GitHub configuration is opt-out; disabling it uses only local/bundled configuration.
     public bool RemoteConfigurationEnabled { get; set; } = true;
+    public bool EnableSubjectProminence { get; set; } = true;
+    public string TextLayoutMode { get; set; } = "auto";
+    public bool TextPositionLocked { get; set; }
+    public double ManualTextPositionX { get; set; } = 0.04;
+    public double ManualTextPositionY { get; set; } = 0.60;
+    // 0 = full glass, 1 = medium, 2 = light.
+    public int GlassStrength { get; set; } = 1;
     public List<SourceDefinition> Sources { get; set; } = new();
 }
 

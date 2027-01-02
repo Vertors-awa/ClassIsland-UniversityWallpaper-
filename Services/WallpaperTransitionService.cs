@@ -23,12 +23,14 @@ public sealed class WallpaperTransitionService
     private const int FrameCount = 24;
     private readonly string _frameFolder;
     private readonly ILogger _logger;
+    private readonly PluginSettings _settings;
     private readonly SemaphoreSlim _gate = new(1, 1);
 
-    public WallpaperTransitionService(PluginOptions options, ILogger<WallpaperTransitionService> logger)
+    public WallpaperTransitionService(PluginOptions options, PluginSettings settings, ILogger<WallpaperTransitionService> logger)
     {
         _frameFolder = Path.Combine(options.ConfigFolder, "Transitions");
         _logger = logger;
+        _settings = settings;
         Directory.CreateDirectory(_frameFolder);
     }
 
@@ -79,26 +81,33 @@ public sealed class WallpaperTransitionService
             TransitionTextLayers? textLayers = null;
             var useLayered = false;
 
-            try
+            if (_settings.Data.EnableSubjectProminence)
             {
-                var segmentationPath = reverse ? currentPath : targetPath;
-                var subjectPath = Path.Combine(Path.GetDirectoryName(segmentationPath)!,
-                    Path.GetFileNameWithoutExtension(segmentationPath) + ".subject.png");
-                if (File.Exists(subjectPath))
+                try
                 {
-                    foreground = LoadBitmap(subjectPath);
-                    blurred = CreateBlurred(reverse ? current : target);
-                    useLayered = true;
-                    _logger.LogInformation("已加载 GitHub Actions 预处理的主体素材：{SubjectPath}", subjectPath);
+                    var segmentationPath = reverse ? currentPath : targetPath;
+                    var subjectPath = Path.Combine(Path.GetDirectoryName(segmentationPath)!,
+                        Path.GetFileNameWithoutExtension(segmentationPath) + ".subject.png");
+                    if (File.Exists(subjectPath))
+                    {
+                        foreground = LoadBitmap(subjectPath);
+                        blurred = CreateBlurred(reverse ? current : target);
+                        useLayered = true;
+                        _logger.LogInformation("已加载 GitHub Actions 预处理的主体素材：{SubjectPath}", subjectPath);
+                    }
+                    else
+                    {
+                        _logger.LogInformation("未找到预处理主体素材；本次切换使用普通平滑淡化。");
+                    }
                 }
-                else
+                catch (Exception ex)
                 {
-                    _logger.LogInformation("未找到预处理主体素材；本次切换使用普通平滑淡化。");
+                    _logger.LogWarning(ex, "预处理主体素材不可用；本次切换退回普通平滑淡化。");
                 }
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogWarning(ex, "预处理主体素材不可用；本次切换退回普通平滑淡化。");
+                _logger.LogInformation("用户已关闭主体突出效果；本次切换使用普通平滑淡化。");
             }
 
             try
@@ -224,7 +233,7 @@ public sealed class WallpaperTransitionService
         return Resize(Resize(source, smallWidth, smallHeight), source.PixelWidth, source.PixelHeight);
     }
 
-    private static TransitionTextLayers? CreateTextLayers(string wallpaperPath)
+    private TransitionTextLayers? CreateTextLayers(string wallpaperPath)
     {
         var metadataPath = Path.ChangeExtension(wallpaperPath, ".source.json");
         if (!File.Exists(metadataPath)) return null;
@@ -232,8 +241,11 @@ public sealed class WallpaperTransitionService
         var root = document.RootElement;
         string Read(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString() ?? "" : "";
-        if (!root.TryGetProperty("Layout", out var layoutValue) || !layoutValue.TryGetInt32(out var layout))
-            return null;
+        var storedLayout = root.TryGetProperty("Layout", out var layoutValue) && layoutValue.TryGetInt32(out var parsedLayout)
+            ? Math.Clamp(parsedLayout, 0, 3) : 2;
+        var layout = _settings.Data.TextPositionLocked
+            ? ResolveLockedLayout(storedLayout)
+            : DetectAdaptiveLayout(wallpaperPath, storedLayout);
 
         var schoolName = Read("Name");
         var location = Read("Location");
@@ -262,53 +274,79 @@ public sealed class WallpaperTransitionService
         var credit = $"图片：{imageTitle}  ·  作者：{artist}  ·  许可：{license}  ·  来源：{sourcePage}";
 
         const int width = 1920, height = 1080;
+        var panelRect = layout == 4
+            ? new Rect(Math.Clamp(_settings.Data.ManualTextPositionX, 0, 0.57) * width,
+                Math.Clamp(_settings.Data.ManualTextPositionY, 0, 0.66) * height, 820, 360)
+            : layout switch
+            {
+                0 => new Rect(72, 72, 820, 360),
+                1 => new Rect(1028, 72, 820, 360),
+                2 => new Rect(72, 648, 820, 360),
+                _ => new Rect(1028, 648, 820, 360)
+            };
+        var panelAlpha = _settings.Data.GlassStrength switch { 0 => (byte)225, 2 => (byte)125, _ => (byte)180 };
         var panel = RenderLayer(dc =>
         {
-            var brush = new SolidColorBrush(Color.FromArgb(248, 8, 15, 28));
-            var rect = layout switch
-            {
-                0 => new Rect(72, 660, 1120, 340),
-                1 => new Rect(1330, 0, 590, height),
-                2 => new Rect(0, 760, width, 320),
-                3 => new Rect(1180, 0, 740, height),
-                _ => Rect.Empty
-            };
-            if (!rect.IsEmpty) dc.DrawRectangle(brush, null, rect);
+            var brush = new SolidColorBrush(Color.FromArgb(panelAlpha, 12, 22, 38));
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(85, 255, 255, 255)), 1.2);
+            dc.DrawRoundedRectangle(brush, pen, panelRect, 28, 28);
         });
         var title = RenderLayer(dc =>
         {
-            switch (layout)
-            {
-                case 0: DrawOverlayText(dc, schoolName, 58, new Rect(112, 710, 1020, 100), true); break;
-                case 1: DrawOverlayText(dc, schoolName, 52, new Rect(1380, 170, 480, 220), true); break;
-                case 2: DrawOverlayText(dc, schoolName, 52, new Rect(76, 800, 800, 85), true); break;
-                case 3: DrawOverlayText(dc, schoolName, 52, new Rect(1250, 190, 600, 190), true); break;
-            }
+            DrawOverlayText(dc, schoolName, 52, new Rect(panelRect.X + 38, panelRect.Y + 32, panelRect.Width - 76, 90), true);
         });
         var details = RenderLayer(dc =>
         {
-            switch (layout)
-            {
-                case 0:
-                    DrawOverlayText(dc, location, 29, new Rect(116, 820, 1000, 55), false);
-                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 1000, 70, 21 * imageResolutionScale), new Rect(116, 885, 1000, 70), false);
-                    break;
-                case 1:
-                    DrawOverlayText(dc, location, 27, new Rect(1380, 420, 470, 100), false);
-                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 470, 250, 18 * imageResolutionScale), new Rect(1380, 540, 470, 250), false);
-                    break;
-                case 2:
-                    DrawOverlayText(dc, location, 26, new Rect(80, 895, 700, 50), false);
-                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 980, 130, 19 * imageResolutionScale), new Rect(850, 810, 980, 130), false);
-                    break;
-                case 3:
-                    DrawOverlayText(dc, location, 27, new Rect(1250, 420, 600, 65), false);
-                    DrawOverlayText(dc, introduction, AdaptiveFontSize(introduction, 600, 260, 18 * imageResolutionScale), new Rect(1250, 520, 600, 260), false);
-                    break;
-            }
+            DrawOverlayText(dc, location, 26, new Rect(panelRect.X + 40, panelRect.Y + 135, panelRect.Width - 80, 42), false);
+            DrawOverlayText(dc, introduction,
+                AdaptiveFontSize(introduction, panelRect.Width - 80, 150, 19 * imageResolutionScale),
+                new Rect(panelRect.X + 40, panelRect.Y + 190, panelRect.Width - 80, 145), false);
             DrawOverlayText(dc, credit, 12, new Rect(35, 1038, 1850, 28), false);
         });
         return new TransitionTextLayers(panel, title, details);
+    }
+
+    private int ResolveLockedLayout(int fallback)
+    {
+        return _settings.Data.TextLayoutMode switch
+        {
+            "top-left" => 0,
+            "top-right" => 1,
+            "bottom-left" => 2,
+            "bottom-right" => 3,
+            "manual" => 4,
+            _ => fallback
+        };
+    }
+
+    private static int DetectAdaptiveLayout(string wallpaperPath, int fallback)
+    {
+        try
+        {
+            var subjectPath = Path.Combine(Path.GetDirectoryName(wallpaperPath) ?? "",
+                Path.GetFileNameWithoutExtension(wallpaperPath) + ".subject.png");
+            if (!File.Exists(subjectPath)) return fallback;
+            var source = LoadBitmap(subjectPath);
+            var bgra = new FormatConvertedBitmap(source, PixelFormats.Bgra32, null, 0);
+            var width = bgra.PixelWidth; var height = bgra.PixelHeight;
+            var pixels = new byte[width * height * 4];
+            bgra.CopyPixels(pixels, width * 4, 0);
+            var minX = width; var minY = height; var maxX = -1; var maxY = -1; var count = 0;
+            for (var y = 0; y < height; y += 3)
+            for (var x = 0; x < width; x += 3)
+            {
+                if (pixels[(y * width + x) * 4 + 3] < 72) continue;
+                minX = Math.Min(minX, x); minY = Math.Min(minY, y);
+                maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y); count++;
+            }
+            if (count < 20 || maxX < 0 || maxY < 0) return fallback;
+            var centerX = (minX + maxX) / (2.0 * width);
+            var centerY = (minY + maxY) / (2.0 * height);
+            var textLeft = centerX >= 0.5;
+            var textTop = centerY >= 0.5;
+            return textTop ? (textLeft ? 0 : 1) : (textLeft ? 2 : 3);
+        }
+        catch { return fallback; }
     }
 
     private static BitmapSource RenderLayer(Action<DrawingContext> draw)

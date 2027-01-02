@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Input;
 using Avalonia.Media;
 using ClassIsland.Core.Abstractions.Controls;
 using ClassIsland.Core.Attributes;
@@ -38,7 +39,7 @@ public sealed class SettingsPage : SettingsPageBase
         _transitions = transitions;
         _publishedResources = publishedResources;
         _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
-        var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900 };
+        var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900, Background = new SolidColorBrush(Color.FromRgb(18, 27, 42)) };
         root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
         root.Children.Add(new TextBlock
         {
@@ -210,6 +211,136 @@ public sealed class SettingsPage : SettingsPageBase
         _modelStatus.Text = _transitions.GetModelStatus();
         root.Children.Add(_modelStatus);
 
+        var effectSection = new StackPanel { Spacing = 8 };
+        effectSection.Children.Add(new TextBlock { Text = "切换效果与文字布局", FontSize = 16, FontWeight = FontWeight.SemiBold });
+        var subjectSwitch = new ToggleSwitch
+        {
+            Content = "启用主体突出切换效果（关闭后使用普通平滑淡化）",
+            IsChecked = _settings.Data.EnableSubjectProminence
+        };
+        subjectSwitch.IsCheckedChanged += (_, _) =>
+        {
+            _settings.Data.EnableSubjectProminence = subjectSwitch.IsChecked ?? false;
+            _settings.Save();
+        };
+        effectSection.Children.Add(subjectSwitch);
+
+        var lockSwitch = new ToggleSwitch
+        {
+            Content = "锁定手动文字位置（关闭时自动根据主体位置避让）",
+            IsChecked = _settings.Data.TextPositionLocked
+        };
+        var layoutNames = new[] { "左上", "右上", "左下", "右下", "自由拖动" };
+        var layoutModes = new[] { "top-left", "top-right", "bottom-left", "bottom-right", "manual" };
+        var layoutCombo = new ComboBox
+        {
+            ItemsSource = layoutNames,
+            SelectedIndex = Math.Max(0, Array.IndexOf(layoutModes, _settings.Data.TextLayoutMode))
+        };
+        lockSwitch.IsCheckedChanged += (_, _) =>
+        {
+            _settings.Data.TextPositionLocked = lockSwitch.IsChecked ?? false;
+            if (!_settings.Data.TextPositionLocked) _settings.Data.TextLayoutMode = "auto";
+            else if (_settings.Data.TextLayoutMode == "auto") _settings.Data.TextLayoutMode = "bottom-left";
+            _settings.Save();
+        };
+        layoutCombo.SelectionChanged += (_, _) =>
+        {
+            if (layoutCombo.SelectedIndex < 0 || layoutCombo.SelectedIndex >= layoutModes.Length) return;
+            _settings.Data.TextLayoutMode = layoutModes[layoutCombo.SelectedIndex];
+            _settings.Data.TextPositionLocked = true;
+            lockSwitch.IsChecked = true;
+            if (_settings.Data.TextLayoutMode == "top-left") { _settings.Data.ManualTextPositionX = 0.04; _settings.Data.ManualTextPositionY = 0.06; }
+            if (_settings.Data.TextLayoutMode == "top-right") { _settings.Data.ManualTextPositionX = 0.54; _settings.Data.ManualTextPositionY = 0.06; }
+            if (_settings.Data.TextLayoutMode == "bottom-left") { _settings.Data.ManualTextPositionX = 0.04; _settings.Data.ManualTextPositionY = 0.60; }
+            if (_settings.Data.TextLayoutMode == "bottom-right") { _settings.Data.ManualTextPositionX = 0.54; _settings.Data.ManualTextPositionY = 0.60; }
+            _settings.Save();
+        };
+        effectSection.Children.Add(lockSwitch);
+        effectSection.Children.Add(new TextBlock { Text = "手动预设位置", Opacity = 0.75 });
+        effectSection.Children.Add(layoutCombo);
+
+        var positionPreview = new Canvas
+        {
+            Width = 420, Height = 236, ClipToBounds = true,
+            Background = new SolidColorBrush(Color.FromRgb(44, 59, 78))
+        };
+        var previewHint = new TextBlock
+        {
+            Text = "校园壁纸预览 · 拖动玻璃面板调整位置",
+            Foreground = Brushes.White, Opacity = 0.65,
+            Margin = new Thickness(12, 10, 0, 0)
+        };
+        positionPreview.Children.Add(previewHint);
+        var previewPanel = new Border
+        {
+            Width = 174, Height = 82, CornerRadius = new CornerRadius(14),
+            Background = new SolidColorBrush(Color.FromArgb(205, 20, 32, 50)),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(125, 255, 255, 255)),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock
+            {
+                Text = "高校名称\n所在地 · 校园简介",
+                Foreground = Brushes.White, FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center
+            }
+        };
+        Canvas.SetLeft(previewPanel, Math.Clamp(_settings.Data.ManualTextPositionX * 420, 0, 246));
+        Canvas.SetTop(previewPanel, Math.Clamp(_settings.Data.ManualTextPositionY * 236, 0, 154));
+        positionPreview.Children.Add(previewPanel);
+        var dragging = false;
+        var dragOffset = new Point();
+        previewPanel.PointerPressed += (_, e) =>
+        {
+            dragging = true;
+            dragOffset = e.GetPosition(previewPanel);
+            e.Pointer.Capture(previewPanel);
+            _settings.Data.TextPositionLocked = true;
+            _settings.Data.TextLayoutMode = "manual";
+            lockSwitch.IsChecked = true;
+            layoutCombo.SelectedIndex = 4;
+            e.Handled = true;
+        };
+        previewPanel.PointerMoved += (_, e) =>
+        {
+            if (!dragging) return;
+            var point = e.GetPosition(positionPreview);
+            var left = Math.Clamp(point.X - dragOffset.X, 0, positionPreview.Width - previewPanel.Width);
+            var top = Math.Clamp(point.Y - dragOffset.Y, 0, positionPreview.Height - previewPanel.Height);
+            Canvas.SetLeft(previewPanel, left);
+            Canvas.SetTop(previewPanel, top);
+            _settings.Data.ManualTextPositionX = left / positionPreview.Width;
+            _settings.Data.ManualTextPositionY = top / positionPreview.Height;
+        };
+        previewPanel.PointerReleased += (_, e) =>
+        {
+            if (!dragging) return;
+            dragging = false;
+            e.Pointer.Capture(null);
+            _settings.Data.TextPositionLocked = true;
+            _settings.Data.TextLayoutMode = "manual";
+            _settings.Save();
+            e.Handled = true;
+        };
+        effectSection.Children.Add(positionPreview);
+        effectSection.Children.Add(new TextBlock { Text = "拖动预览中的玻璃面板即可保存相对坐标；解锁后会恢复主体自适应避让。", TextWrapping = TextWrapping.Wrap, Opacity = 0.72 });
+        root.Children.Add(effectSection);
+
+        var glassSection = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        glassSection.Children.Add(new TextBlock { Text = "液态玻璃强度", VerticalAlignment = VerticalAlignment.Center });
+        var glassCombo = new ComboBox { ItemsSource = new[] { "完整", "适中", "轻量" }, SelectedIndex = Math.Clamp(_settings.Data.GlassStrength, 0, 2), MinWidth = 120 };
+        glassCombo.SelectionChanged += (_, _) =>
+        {
+            if (glassCombo.SelectedIndex < 0) return;
+            _settings.Data.GlassStrength = glassCombo.SelectedIndex;
+            _settings.Save();
+            _status.Text = "液态玻璃强度已更新；重新打开设置页后所有面板样式同步刷新。";
+        };
+        glassSection.Children.Add(glassCombo);
+        root.Children.Add(glassSection);
+
         root.Children.Add(new TextBlock { Text = "壁纸列表（按大学分类）", FontSize = 18, FontWeight = FontWeight.SemiBold });
         root.Children.Add(new TextBlock
         {
@@ -361,9 +492,37 @@ public sealed class SettingsPage : SettingsPageBase
         root.Children.Add(refresh);
         root.Children.Add(pullResult);
         root.Children.Add(lastSuccess);
+        var pageChildren = root.Children.ToList();
+        root.Children.Clear();
+        for (var index = 0; index < pageChildren.Count; index++)
+        {
+            var child = pageChildren[index];
+            if (index >= 2 && child is StackPanel or Canvas)
+                root.Children.Add(CreateGlassCard(child));
+            else
+                root.Children.Add(child);
+        }
         Content = new ScrollViewer { Content = root };
     }
 
+
+    private Border CreateGlassCard(Control child)
+    {
+        var strength = Math.Clamp(_settings.Data.GlassStrength, 0, 2);
+        var alpha = strength switch { 0 => (byte)218, 2 => (byte)96, _ => (byte)158 };
+        var borderAlpha = strength switch { 0 => (byte)145, 2 => (byte)45, _ => (byte)88 };
+        var radius = strength switch { 0 => 24, 2 => 14, _ => 19 };
+        return new Border
+        {
+            Child = child,
+            Padding = new Thickness(14),
+            Margin = new Thickness(0, 3),
+            CornerRadius = new CornerRadius(radius),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlpha, 235, 244, 255)),
+            Background = new SolidColorBrush(Color.FromArgb(alpha, 37, 54, 76))
+        };
+    }
 
     private IEnumerable<string> EnumerateWallpaperFiles()
     {
