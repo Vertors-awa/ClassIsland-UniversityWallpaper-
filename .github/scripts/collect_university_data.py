@@ -137,10 +137,10 @@ def text_sources(school):
             page_data = get(api + "?" + requests.compat.urlencode(page_params)).json()
             pages = page_data.get("query",{}).get("pages",{})
             page = next(iter(pages.values()), {})
-            summary = re.sub(r"\\s+", " ", page.get("extract","")).strip()
+            summary = re.sub(r"\s+", " ", page.get("extract","")).strip()
             if not summary:
                 continue
-            result["full"] = (result["full"] + ("\\n\\n" if result["full"] else "") + summary).strip()
+            result["full"] = (result["full"] + ("\n\n" if result["full"] else "") + summary).strip()
             result["sources"].append({"type":source_type,"title":title,
                 "url":page.get("fullurl") or article_base + quote(title.replace(" ","_")),
                 "language":"zh" if source_type == "zh-wikipedia" else "en",
@@ -155,11 +155,11 @@ def text_sources(school):
         summary = node.get_text(" ", strip=True) if node else ""
         page_title = soup.title.get_text(" ", strip=True) if soup.title else ""
         if summary and (not page_title or school["name"] in page_title):
-            result["full"] = (summary + ("\\n\\n" + result["full"] if result["full"] else "")).strip()
+            result["full"] = (summary + ("\n\n" + result["full"] if result["full"] else "")).strip()
             result["sources"].append({"type":"baidu-baike","url":baike,"fetchedAt":int(time.time())})
     except Exception as e:
         result["sources"].append({"type":"baidu-baike","url":baike,"error":str(e)[:240]})
-    clean = re.sub(r"\\s+", "", result["full"])
+    clean = re.sub(r"\s+", "", result["full"])
     result["concise"] = clean[:80]
     return result
 
