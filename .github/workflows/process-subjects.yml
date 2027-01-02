@@ -22,8 +22,8 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: university-wallpaper-staging
-          run-id: \${{ github.event.workflow_run.id }}
-          github-token: \${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
           path: wallpaper-data
       - name: Run collector for manual processing
         if: github.event_name == 'workflow_dispatch'
@@ -49,21 +49,14 @@ jobs:
           assert ok > 0
           print('Validated', ok, 'images across', len(d['universities']), 'schools')
           PY
-      - name: Assemble release package
-        run: |
-          mkdir -p release
-          cp wallpaper-data/staging/index.json release/index.json
-          cp wallpaper-data/staging/diagnostics.json release/diagnostics.json
-          cp -r wallpaper-data/universities release/wallpaper-data/universities
-          (cd release && zip -qr ../university-wallpaper-data.zip .)
+      - name: Assemble per-university incremental release assets
+        run: python .github/scripts/package_release.py
       - name: Publish latest complete resource release
         env:
-          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view wallpaper-data-latest >/dev/null 2>&1; then
-            gh release upload wallpaper-data-latest university-wallpaper-data.zip --clobber
-            gh release upload wallpaper-data-latest release/index.json release/diagnostics.json --clobber
+            gh release upload wallpaper-data-latest release/index.json release/diagnostics.json release/schools/*.zip --clobber
           else
-            gh release create wallpaper-data-latest university-wallpaper-data.zip release/index.json release/diagnostics.json \
-              --title "University Wallpaper Data (latest)" --notes "Automatically collected, screened and processed university wallpaper resources."
+            gh release create wallpaper-data-latest release/index.json release/diagnostics.json release/schools/*.zip --title "University Wallpaper Data (latest)" --notes "Incremental per-university archives; the index includes package SHA-256 and size."
           fi

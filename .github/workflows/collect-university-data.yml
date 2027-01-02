@@ -20,11 +20,11 @@ jobs:
         run: pip install requests beautifulsoup4 pillow opencv-python-headless
       - name: Download last published data for stable incremental selection
         env:
-          GH_TOKEN: \${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p previous
           gh release download wallpaper-data-latest --dir previous || true
-          if [ -f previous/university-wallpaper-data.zip ]; then unzip -oq previous/university-wallpaper-data.zip -d previous/unpacked; fi
+          python .github/scripts/restore_previous_release.py previous previous/unpacked
       - name: Collect all 112 universities
         run: python .github/scripts/collect_university_data.py --previous-dir previous/unpacked
       - name: Validate index and school limits

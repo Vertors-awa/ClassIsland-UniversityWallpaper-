@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -10,29 +11,35 @@ public sealed record PublishedWallpaper(string ResourceId, string ImagePath, str
     string UniversityName, string Location, string Description, string Title, string SourcePage,
     string License, string Artist);
 
-/// <summary>Downloads the prevalidated, incrementally published gallery and exposes a local round-robin queue.</summary>
+/// <summary>Downloads the small release index and lazily fetches hash-verified per-university packages.</summary>
 public sealed class PublishedResourceService : BackgroundService
 {
-    private const string PackageUrl = "https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/releases/download/wallpaper-data-latest/university-wallpaper-data.zip";
+    private const string IndexUrl = "https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/releases/download/wallpaper-data-latest/index.json";
+    private const string AssetBaseUrl = "https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/releases/download/wallpaper-data-latest/";
+    private const int MaxIndexBytes = 8 * 1024 * 1024;
     private const int MaxPackageBytes = 512 * 1024 * 1024;
     private readonly string _dataFolder;
+    private readonly string _schoolCacheFolder;
     private readonly string _wallpapersFolder;
     private readonly string _statePath;
+    private readonly string _indexPath;
     private readonly PluginSettings _settings;
     private readonly ILogger<PublishedResourceService> _logger;
     private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private readonly SemaphoreSlim _selectionLock = new(1, 1);
-    private string _status = "尚未检查高校资源包。";
+    private string _status = "尚未检查高校资源索引。";
     private DateTime? _lastSuccessfulUpdateUtc;
 
     public PublishedResourceService(PluginOptions options, PluginSettings settings, ILogger<PublishedResourceService> logger)
     {
         _dataFolder = Path.Combine(options.ConfigFolder, "PublishedData");
+        _schoolCacheFolder = Path.Combine(_dataFolder, "schools");
         _wallpapersFolder = Path.Combine(options.ConfigFolder, "Wallpapers");
         _statePath = Path.Combine(options.ConfigFolder, "published-gallery-state.json");
+        _indexPath = Path.Combine(_dataFolder, "index.json");
         _settings = settings;
         _logger = logger;
-        Directory.CreateDirectory(_dataFolder);
+        Directory.CreateDirectory(_schoolCacheFolder);
         Directory.CreateDirectory(_wallpapersFolder);
     }
 
@@ -44,63 +51,38 @@ public sealed class PublishedResourceService : BackgroundService
         await _refreshLock.WaitAsync(cancellationToken);
         try
         {
-            var bytes = await SafeHttp.GetBytesAsync(PackageUrl, MaxPackageBytes, cancellationToken, requireImage: false);
-            var tempZip = Path.Combine(_dataFolder, "resource-package.tmp.zip");
-            await File.WriteAllBytesAsync(tempZip, bytes, cancellationToken);
-            var stage = Path.Combine(_dataFolder, "staging-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(stage);
-            try
+            var bytes = await SafeHttp.GetBytesAsync(IndexUrl, MaxIndexBytes, cancellationToken, requireImage: false);
+            using var index = JsonDocument.Parse(bytes);
+            if (!index.RootElement.TryGetProperty("schemaVersion", out var schema) || schema.GetInt32() != 1 ||
+                !index.RootElement.TryGetProperty("universities", out var schools) ||
+                schools.ValueKind != JsonValueKind.Array || schools.GetArrayLength() == 0)
+                throw new InvalidDataException("远程高校资源索引结构无效。");
+            foreach (var school in schools.EnumerateArray())
             {
-                using (var archive = ZipFile.OpenRead(tempZip))
-                {
-                    foreach (var entry in archive.Entries)
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        var destination = Path.GetFullPath(Path.Combine(stage, entry.FullName.Replace('/', Path.DirectorySeparatorChar)));
-                        var prefix = Path.GetFullPath(stage) + Path.DirectorySeparatorChar;
-                        if (!destination.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidDataException("资源包包含越界路径。");
-                        if (string.IsNullOrEmpty(entry.Name))
-                        {
-                            Directory.CreateDirectory(destination);
-                            continue;
-                        }
-                        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                        entry.ExtractToFile(destination, overwrite: true);
-                    }
-                }
-                var stagedIndex = Path.Combine(stage, "index.json");
-                using var index = JsonDocument.Parse(await File.ReadAllTextAsync(stagedIndex, cancellationToken));
-                if (!index.RootElement.TryGetProperty("universities", out var schools) ||
-                    schools.ValueKind != JsonValueKind.Array || schools.GetArrayLength() == 0)
-                    throw new InvalidDataException("资源索引没有可展示高校。");
-                foreach (var school in schools.EnumerateArray())
-                {
-                    if (!school.TryGetProperty("images", out var images) || images.ValueKind != JsonValueKind.Array ||
-                        images.GetArrayLength() is < 1 or > 10)
-                        throw new InvalidDataException("资源索引中的高校图片数量无效。");
-                }
+                var id = ReadString(school, "id");
+                var asset = ReadString(school, "packageAsset");
+                var hash = ReadString(school, "packageSha256");
+                if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(asset) ||
+                    !string.Equals(asset, Path.GetFileName(asset), StringComparison.Ordinal) ||
+                    hash.Length != 64 || hash.Any(c => !Uri.IsHexDigit(c)) ||
+                    !school.TryGetProperty("packageSizeBytes", out var size) || !size.TryGetInt64(out var bytesCount) ||
+                    bytesCount <= 0 || bytesCount > MaxPackageBytes ||
+                    !school.TryGetProperty("images", out var images) || images.ValueKind != JsonValueKind.Array ||
+                    images.GetArrayLength() is < 1 or > 10)
+                    throw new InvalidDataException($"高校资源索引条目无效：{id}。");
+            }
 
-                var current = Path.Combine(_dataFolder, "current");
-                var backup = Path.Combine(_dataFolder, "previous");
-                if (Directory.Exists(backup)) Directory.Delete(backup, true);
-                if (Directory.Exists(current)) Directory.Move(current, backup);
-                Directory.Move(stage, current);
-                if (Directory.Exists(backup)) Directory.Delete(backup, true);
-                _lastSuccessfulUpdateUtc = DateTime.UtcNow;
-                _status = $"资源包更新成功：{schools.GetArrayLength()} 所高校；{bytes.Length:N0} bytes。";
-                return _status;
-            }
-            finally
-            {
-                if (Directory.Exists(stage)) Directory.Delete(stage, true);
-                if (File.Exists(tempZip)) File.Delete(tempZip);
-            }
+            var temporary = _indexPath + ".tmp";
+            await File.WriteAllBytesAsync(temporary, bytes, cancellationToken);
+            File.Move(temporary, _indexPath, true);
+            _lastSuccessfulUpdateUtc = DateTime.UtcNow;
+            _status = $"资源索引更新成功：{schools.GetArrayLength()} 所高校；{bytes.Length:N0} bytes。图片包按需下载并校验。";
+            return _status;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _status = "资源包更新失败，保留上一次可用资源：" + ex.Message;
-            _logger.LogWarning(ex, "高校资源包更新失败；保留现有资源。");
+            _status = "资源索引更新失败，继续使用上一次有效索引：" + ex.Message;
+            _logger.LogWarning(ex, "高校资源索引更新失败；保留上一次有效索引。");
             return _status;
         }
         finally { _refreshLock.Release(); }
@@ -111,14 +93,13 @@ public sealed class PublishedResourceService : BackgroundService
         await _selectionLock.WaitAsync(cancellationToken);
         try
         {
-            var indexPath = Path.Combine(_dataFolder, "current", "index.json");
-            if (!File.Exists(indexPath))
+            if (!File.Exists(_indexPath))
             {
                 await RefreshNowAsync(cancellationToken);
-                if (!File.Exists(indexPath)) return null;
+                if (!File.Exists(_indexPath)) return null;
             }
 
-            using var document = JsonDocument.Parse(await File.ReadAllTextAsync(indexPath, cancellationToken));
+            using var document = JsonDocument.Parse(await File.ReadAllBytesAsync(_indexPath, cancellationToken));
             var candidates = new List<(JsonElement School, JsonElement Image)>();
             foreach (var school in document.RootElement.GetProperty("universities").EnumerateArray())
             {
@@ -138,70 +119,82 @@ public sealed class PublishedResourceService : BackgroundService
                 }
             }
             catch { next = 0; }
-            var selectedIndex = next % candidates.Count;
-            var selected = candidates[selectedIndex];
-            var schoolId = selected.School.GetProperty("id").GetString() ?? "university";
-            var schoolName = selected.School.GetProperty("name").GetString() ?? schoolId;
-            var imageId = selected.Image.GetProperty("id").GetString() ?? Guid.NewGuid().ToString("N");
-            var sourceRelative = selected.Image.GetProperty("file").GetString() ?? throw new InvalidDataException("图片路径缺失。");
-            var sourcePath = ResolveCurrentPath(sourceRelative);
-            if (!File.Exists(sourcePath)) return null;
 
-            var localBase = "published-" + SafeName(schoolId) + "-" + SafeName(imageId);
-            var localImage = Path.Combine(_wallpapersFolder, localBase + ".jpg");
-            var localMetadata = Path.ChangeExtension(localImage, ".source.json");
-            if (!File.Exists(localImage) || new FileInfo(localImage).Length == 0)
+            for (var offset = 0; offset < candidates.Count; offset++)
             {
-                var tempImage = localImage + ".tmp";
-                File.Copy(sourcePath, tempImage, true);
-                File.Move(tempImage, localImage, true);
-            }
-
-            var subjectRelative = selected.Image.TryGetProperty("subjectFile", out var subjectValue) ? subjectValue.GetString() : null;
-            if (!string.IsNullOrWhiteSpace(subjectRelative))
-            {
-                var sourceSubject = ResolveCurrentPath(subjectRelative);
-                if (File.Exists(sourceSubject))
+                var selectedIndex = (next + offset) % candidates.Count;
+                var selected = candidates[selectedIndex];
+                try
                 {
-                    var localSubject = Path.Combine(_wallpapersFolder, localBase + ".subject.png");
-                    if (!File.Exists(localSubject) || new FileInfo(localSubject).Length == 0)
+                    var schoolCache = await EnsureSchoolPackageAsync(selected.School, cancellationToken);
+                    var schoolId = ReadString(selected.School, "id");
+                    var schoolName = ReadString(selected.School, "name");
+                    var imageId = ReadString(selected.Image, "id");
+                    var imageRelative = ReadString(selected.Image, "packageImagePath");
+                    var sourcePath = ResolvePackagePath(schoolCache, imageRelative);
+                    if (!File.Exists(sourcePath)) throw new FileNotFoundException("高校图片包缺少索引指定的图片。", sourcePath);
+
+                    var localBase = "published-" + SafeName(schoolId) + "-" + SafeName(imageId);
+                    var localImage = Path.Combine(_wallpapersFolder, localBase + ".jpg");
+                    var localMetadata = Path.ChangeExtension(localImage, ".source.json");
+                    CopyAtomically(sourcePath, localImage);
+
+                    CopyOptionalPackageAsset(selected.Image, schoolCache, "packageSubjectPath",
+                        Path.Combine(_wallpapersFolder, localBase + ".subject.png"));
+                    CopyOptionalPackageAsset(selected.Image, schoolCache, "packageMaskPath",
+                        Path.Combine(_wallpapersFolder, localBase + ".mask.png"));
+
+                    var description = ReadDescription(schoolCache);
+                    var title = ReadString(selected.Image, "title");
+                    var sourcePage = ReadString(selected.Image, "page");
+                    var license = ReadString(selected.Image, "license");
+                    var artist = ReadString(selected.Image, "artist");
+                    var projects = selected.School.TryGetProperty("projects", out var projectsValue) &&
+                        projectsValue.ValueKind == JsonValueKind.Array
+                        ? string.Join(",", projectsValue.EnumerateArray().Select(x => x.GetString()).Where(x => !string.IsNullOrWhiteSpace(x)))
+                        : "";
+                    var schoolLocation = ReadString(selected.School, "location");
+                    if (string.IsNullOrWhiteSpace(schoolLocation)) schoolLocation = ReadString(selected.School, "province");
+                    var layout = schoolId.Aggregate(0, (sum, c) => sum + c) % 4;
+                    var metadata = new
                     {
-                        var tempSubject = localSubject + ".tmp";
-                        File.Copy(sourceSubject, tempSubject, true);
-                        File.Move(tempSubject, localSubject, true);
-                    }
+                        ResourceId = schoolId + "-" + imageId,
+                        SchoolId = schoolId,
+                        Layout = layout,
+                        Name = schoolName,
+                        Location = schoolLocation,
+                        Description = description.Concise,
+                        OfficialSummary = description.Full,
+                        DescriptionSource = description.Source,
+                        Projects = projects,
+                        OfficialHomepage = ReadString(selected.School, "officialHomepage"),
+                        ImageResolutionScale = 1.0,
+                        Title = title,
+                        SourcePage = sourcePage,
+                        License = license,
+                        LicenseUrl = ReadString(selected.Image, "licenseUrl"),
+                        Artist = artist,
+                        Credit = $"{title} · {artist} · {license}",
+                        AttributionRequired = license.Contains("BY", StringComparison.OrdinalIgnoreCase),
+                        RetrievedAtUtc = DateTime.UtcNow
+                    };
+                    var tempMetadata = localMetadata + ".tmp";
+                    await File.WriteAllTextAsync(tempMetadata,
+                        JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), cancellationToken);
+                    File.Move(tempMetadata, localMetadata, true);
+                    await File.WriteAllTextAsync(_statePath,
+                        JsonSerializer.Serialize(new { nextIndex = selectedIndex + 1, updatedAtUtc = DateTime.UtcNow }), cancellationToken);
+
+                    return new PublishedWallpaper(schoolId + "-" + imageId, localImage, localMetadata, schoolName,
+                        schoolLocation, description.Concise, title, sourcePage, license, artist);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "高校图库资源不可用，继续尝试下一个候选：{School}", ReadString(selected.School, "name"));
                 }
             }
-
-            var description = ReadDescription(selected.School);
-            var title = ReadString(selected.Image, "title");
-            var sourcePage = ReadString(selected.Image, "page");
-            var license = ReadString(selected.Image, "license");
-            var artist = ReadString(selected.Image, "artist");
-            var metadata = new
-            {
-                ResourceId = schoolId + "-" + imageId,
-                SchoolId = schoolId,
-                Layout = Math.Abs(schoolId.GetHashCode(StringComparison.Ordinal)) % 4,
-                Name = schoolName,
-                Location = ReadString(selected.School, "location") is { Length: > 0 } location ? location : ReadString(selected.School, "province"),
-                Description = description.Concise,
-                OfficialSummary = description.Full,
-                DescriptionSource = description.Source,
-                Title = title,
-                SourcePage = sourcePage,
-                License = license,
-                Artist = artist,
-                Credit = $"{title} · {artist} · {license}",
-                RetrievedAtUtc = DateTime.UtcNow
-            };
-            var tempMetadata = localMetadata + ".tmp";
-            await File.WriteAllTextAsync(tempMetadata, JsonSerializer.Serialize(metadata, new JsonSerializerOptions { WriteIndented = true }), cancellationToken);
-            File.Move(tempMetadata, localMetadata, true);
-
-            await File.WriteAllTextAsync(_statePath, JsonSerializer.Serialize(new { nextIndex = selectedIndex + 1, updatedAtUtc = DateTime.UtcNow }), cancellationToken);
-            return new PublishedWallpaper(schoolId + "-" + imageId, localImage, localMetadata, schoolName,
-                metadata.Location, description.Concise, title, sourcePage, license, artist);
+            return null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -209,6 +202,100 @@ public sealed class PublishedResourceService : BackgroundService
             return null;
         }
         finally { _selectionLock.Release(); }
+    }
+
+    private async Task<string> EnsureSchoolPackageAsync(JsonElement school, CancellationToken cancellationToken)
+    {
+        var schoolId = ReadString(school, "id");
+        var asset = ReadString(school, "packageAsset");
+        var expectedHash = ReadString(school, "packageSha256").ToLowerInvariant();
+        var expectedSize = school.GetProperty("packageSizeBytes").GetInt64();
+        var destination = Path.Combine(_schoolCacheFolder, SafeName(schoolId));
+        var marker = Path.Combine(destination, ".package-manifest.json");
+        try
+        {
+            if (File.Exists(marker))
+            {
+                using var existing = JsonDocument.Parse(await File.ReadAllTextAsync(marker, cancellationToken));
+                if (ReadString(existing.RootElement, "sha256").Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+                {
+                    var allPresent = school.GetProperty("images").EnumerateArray()
+                        .All(image => File.Exists(ResolvePackagePath(destination, ReadString(image, "packageImagePath"))));
+                    if (allPresent) return destination;
+                }
+            }
+        }
+        catch { }
+
+        var url = AssetBaseUrl + Uri.EscapeDataString(asset);
+        var bytes = await SafeHttp.GetBytesAsync(url, MaxPackageBytes, cancellationToken, requireImage: false);
+        if (bytes.LongLength != expectedSize)
+            throw new InvalidDataException($"高校资源包大小校验失败：{schoolId}。");
+        var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+        if (!hash.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"高校资源包 SHA-256 校验失败：{schoolId}。");
+
+        var temporaryZip = Path.Combine(_dataFolder, "school-" + SafeName(schoolId) + ".tmp.zip");
+        var stage = Path.Combine(_schoolCacheFolder, "stage-" + SafeName(schoolId) + "-" + Guid.NewGuid().ToString("N"));
+        await File.WriteAllBytesAsync(temporaryZip, bytes, cancellationToken);
+        Directory.CreateDirectory(stage);
+        try
+        {
+            using (var archive = ZipFile.OpenRead(temporaryZip))
+            {
+                foreach (var entry in archive.Entries)
+                {
+                    var path = ResolvePackagePath(stage, entry.FullName);
+                    if (string.IsNullOrEmpty(entry.Name)) { Directory.CreateDirectory(path); continue; }
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    entry.ExtractToFile(path, overwrite: true);
+                }
+            }
+            foreach (var image in school.GetProperty("images").EnumerateArray())
+            {
+                var relative = ReadString(image, "packageImagePath");
+                if (!File.Exists(ResolvePackagePath(stage, relative)))
+                    throw new InvalidDataException($"高校资源包缺少图片：{schoolId}/{relative}");
+            }
+            await File.WriteAllTextAsync(Path.Combine(stage, ".package-manifest.json"),
+                JsonSerializer.Serialize(new { sha256 = expectedHash, sizeBytes = expectedSize, cachedAtUtc = DateTime.UtcNow }), cancellationToken);
+            var backup = destination + ".previous";
+            if (Directory.Exists(backup)) Directory.Delete(backup, true);
+            if (Directory.Exists(destination)) Directory.Move(destination, backup);
+            try
+            {
+                Directory.Move(stage, destination);
+                if (Directory.Exists(backup)) Directory.Delete(backup, true);
+            }
+            catch
+            {
+                if (!Directory.Exists(destination) && Directory.Exists(backup)) Directory.Move(backup, destination);
+                throw;
+            }
+            return destination;
+        }
+        finally
+        {
+            if (Directory.Exists(stage)) Directory.Delete(stage, true);
+            if (File.Exists(temporaryZip)) File.Delete(temporaryZip);
+        }
+    }
+
+    private void CopyOptionalPackageAsset(JsonElement image, string packageFolder, string propertyName, string destination)
+    {
+        var relative = ReadString(image, propertyName);
+        if (string.IsNullOrWhiteSpace(relative)) return;
+        var source = ResolvePackagePath(packageFolder, relative);
+        if (File.Exists(source)) CopyAtomically(source, destination);
+    }
+
+    private static void CopyAtomically(string source, string destination)
+    {
+        if (File.Exists(destination) && new FileInfo(destination).Length == new FileInfo(source).Length &&
+            SHA256.HashData(File.ReadAllBytes(destination)).SequenceEqual(SHA256.HashData(File.ReadAllBytes(source)))) return;
+        var temporary = destination + ".tmp";
+        File.Copy(source, temporary, true);
+        File.Move(temporary, destination, true);
     }
 
     private bool IsCategoryEnabled(JsonElement school)
@@ -220,29 +307,30 @@ public sealed class PublishedResourceService : BackgroundService
         return _settings.Data.ShowOtherUniversities;
     }
 
-    private (string Concise, string Full, string Source) ReadDescription(JsonElement school)
+    private (string Concise, string Full, string Source) ReadDescription(string packageFolder)
     {
         try
         {
-            var relative = ReadString(school, "description");
-            var path = ResolveCurrentPath(relative);
+            var path = Path.Combine(packageFolder, "description.json");
             using var description = JsonDocument.Parse(File.ReadAllText(path));
             var concise = ReadString(description.RootElement, "concise");
             var full = ReadString(description.RootElement, "full");
             var source = "";
-            if (description.RootElement.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array && sources.GetArrayLength() > 0)
+            if (description.RootElement.TryGetProperty("sources", out var sources) &&
+                sources.ValueKind == JsonValueKind.Array && sources.GetArrayLength() > 0)
                 source = ReadString(sources[0], "url");
             return (concise, full, source);
         }
         catch { return ("", "", ""); }
     }
 
-    private string ResolveCurrentPath(string relative)
+    private static string ResolvePackagePath(string root, string relative)
     {
-        var current = Path.GetFullPath(Path.Combine(_dataFolder, "current"));
-        var path = Path.GetFullPath(Path.Combine(current, relative.Replace('/', Path.DirectorySeparatorChar)));
-        if (!path.StartsWith(current + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("资源索引包含越界文件路径。");
+        if (string.IsNullOrWhiteSpace(relative)) throw new InvalidDataException("资源包内路径为空。");
+        var basePath = Path.GetFullPath(root);
+        var path = Path.GetFullPath(Path.Combine(basePath, relative.Replace('/', Path.DirectorySeparatorChar)));
+        if (!path.StartsWith(basePath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("资源包包含越界文件路径。");
         return path;
     }
 

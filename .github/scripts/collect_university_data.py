@@ -106,7 +106,7 @@ def commons_candidates(school):
         if license_name not in LICENSES: continue
         if license_name.startswith(("CC-BY","CC-BY-SA")) and not artist: continue
         out.append({"title":title,"url":info.get("thumburl") or info.get("url"),"page":info.get("descriptionurl"),
-                    "license":license_name,"artist":artist,"redistributable":True,"sourceType":"wikimedia-commons"})
+                    "license":license_name,"licenseUrl":meta.get("LicenseUrl",{}).get("value",""),"artist":artist,"redistributable":True,"sourceType":"wikimedia-commons"})
     return out
 
 def inspect_download(candidate, school, dest):
@@ -184,7 +184,7 @@ def main():
                             "textSources":text["sources"],"status":"ok" if gallery else "no-qualified-public-image"})
         if gallery:
             records.append({"id":sid,"name":s["name"],"province":s.get("province") or "", "location":s.get("location") or "",
-                            "projects":s.get("projects",[]),"description":"wallpaper-data/universities/"+sid+"/description.json",
+                            "projects":s.get("projects",[]),"officialHomepage":s.get("officialHomepage") or "", "description":"wallpaper-data/universities/"+sid+"/description.json",
                             "images":gallery})
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(collect,schools))

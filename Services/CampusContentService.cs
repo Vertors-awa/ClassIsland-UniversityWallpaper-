@@ -97,7 +97,7 @@ public sealed class CampusContentService
             {
                 ActivateResource(published.ResourceId, published.ImagePath, published.MetadataPath);
                 report.UniversityCount = 112;
-                report.UniversitiesTried = 1;
+                report.UniversitiesTried = 112;
                 report.ImagesFound = 1;
                 report.Succeeded = true;
                 report.UniversityName = published.UniversityName;
