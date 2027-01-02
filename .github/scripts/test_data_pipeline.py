@@ -3,7 +3,16 @@ ROOT=pathlib.Path(__file__).resolve().parents[2]
 
 class PlainText:
     def __init__(self, value):
-        self.value = value
+        from html.parser import HTMLParser
+        class TextExtractor(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.parts = []
+            def handle_data(self, data):
+                self.parts.append(data)
+        parser = TextExtractor()
+        parser.feed(value or "")
+        self.value = " ".join(parser.parts)
     def get_text(self, *args, **kwargs):
         return self.value
 
@@ -120,6 +129,22 @@ class CatalogTests(unittest.TestCase):
             with self.subTest(source=name):
                 body=source[source.index(start):source.index(end)]
                 self.assertIn('image_metadata_allowed(', body)
+
+
+    def test_monoroll_requires_explicit_target_school(self):
+        module=load_collector_module()
+        self.assertTrue(module.monoroll_matches_school('清华大学校园全景', '清华大学'))
+        self.assertTrue(module.monoroll_matches_school('Tsinghua University campus', 'Tsinghua University'))
+        self.assertFalse(module.monoroll_matches_school('北京大学校园风景', '清华大学'))
+        self.assertFalse(module.monoroll_matches_school('University campus library', '清华大学'))
+
+    def test_existing_image_filter_version_and_metadata_gate(self):
+        source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        self.assertIn('campus-filter-v3', source)
+        self.assertNotIn('campus-filter-v2": return True', source)
+        module=load_collector_module()
+        self.assertFalse(module.image_metadata_allowed('Library interior'))
+        self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
 
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
