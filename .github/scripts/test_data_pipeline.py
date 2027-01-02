@@ -197,14 +197,16 @@ class CatalogTests(unittest.TestCase):
                      "url": "https://images.example/group.jpg"}
                 ]}
         original_get = module.get
-        original_urlencode = module.requests.compat.urlencode
+        original_compat = module.requests.compat
         try:
             module.get = lambda url, **kwargs: (captured.setdefault("url", url) and Response())
-            module.requests.compat.urlencode = lambda params: (captured.setdefault("params", dict(params)) and "encoded")
+            module.requests.compat = types.SimpleNamespace(
+                urlencode=lambda params: (captured.setdefault("params", dict(params)) and "encoded")
+            )
             result = module.openverse_candidates({"name": "武汉大学"})
         finally:
             module.get = original_get
-            module.requests.compat.urlencode = original_urlencode
+            module.requests.compat = original_compat
         self.assertEqual(20, captured["params"]["page_size"])
         self.assertEqual("cc0,by,by-sa,pdm", captured["params"]["license"])
         self.assertEqual(1, len(result))
