@@ -20,6 +20,7 @@ VISION_MODEL_LOCK = threading.Lock()
 VISION_MODEL_STATE = {"model": None, "processor": None, "error": None}
 VISION_AUDIT_LOCK = threading.Lock()
 VISION_AUDIT_COUNTS = {"pass": 0, "reject": 0, "review": 0, "error": 0}
+VISION_AUDIT_RECORDS = []
 VISION_LABELS = [
     "a wide scenic photograph of a real university campus with academic buildings, trees and open grounds",
     "a close-up photograph of a campus signboard, nameplate, building plaque or directory sign",
@@ -690,7 +691,26 @@ def inspect_download(candidate, school, dest):
         # Model inspection runs after deterministic checks and before saving bytes.
         # Review/reject/error all fail closed; only a confident campus-scene result passes.
         if VISION_MODEL_ENABLED:
-            verdict, vision_reason, vision_scores = inspect_with_vision_model(image)
+            try:
+                verdict, vision_reason, vision_scores = inspect_with_vision_model(image)
+            except Exception as exc:
+                with VISION_AUDIT_LOCK:
+                    VISION_AUDIT_COUNTS["error"] += 1
+                    VISION_AUDIT_RECORDS.append({
+                        "title": candidate.get("title", ""),
+                        "sourceType": candidate.get("sourceType", ""),
+                        "verdict": "error",
+                        "reason": f"{type(exc).__name__}: {exc}"[:240],
+                    })
+                return None
+            with VISION_AUDIT_LOCK:
+                VISION_AUDIT_RECORDS.append({
+                    "title": candidate.get("title", ""),
+                    "sourceType": candidate.get("sourceType", ""),
+                    "verdict": verdict,
+                    "reason": vision_reason,
+                    "scores": vision_scores,
+                })
             if verdict != "pass":
                 return None
             candidate["visionModel"] = VISION_MODEL_ID
@@ -930,7 +950,7 @@ def main():
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
         "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
         "imageSourceErrorsBySource":image_source_errors_by_source,
-        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"decisions":VISION_AUDIT_COUNTS},
+        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"decisions":VISION_AUDIT_COUNTS},"visionAudit":VISION_AUDIT_RECORDS,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
