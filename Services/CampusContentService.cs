@@ -888,9 +888,7 @@ public sealed class CampusContentService
         var filenameFiltered = new List<LicensedImage>();
         foreach (var image in candidates)
         {
-            if (string.IsNullOrWhiteSpace(image.DownloadUrl) || excludedUrls?.Contains(image.DownloadUrl) == true ||
-                IsGraphicCandidate(image.Title + " " + image.DownloadUrl) ||
-                !IsUniversityPhotoCandidate(schoolName + " " + image.Title + " " + image.SourcePage, schoolName, blocked))
+            if (string.IsNullOrWhiteSpace(image.DownloadUrl) || excludedUrls?.Contains(image.DownloadUrl) == true)
                 continue;
 
             var filenameSignal = EvaluateFilenameSignal(image.DownloadUrl);
@@ -900,6 +898,10 @@ public sealed class CampusContentService
                     LastCustomImageDiagnostics.Add($"文件名过滤拒绝候选（{schoolName} / {image.Title}）：{filenameSignal.Reason}");
                 continue;
             }
+
+            if (IsGraphicCandidate(image.Title + " " + image.DownloadUrl) ||
+                !IsUniversityPhotoCandidate(schoolName + " " + image.Title + " " + image.SourcePage, schoolName, blocked))
+                continue;
 
             if (filenameSignal.Penalty > 0)
             {
