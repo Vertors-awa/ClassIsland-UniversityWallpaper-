@@ -161,6 +161,51 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('retained["filterVersion"]="campus-filter-v3"', source)
         self.assertNotIn('retained["filterVersion"]="campus-filter-v2"', source)
 
+    def test_v3_fast_path_requires_matching_sha256(self):
+        module = load_collector_module()
+
+        class ValidImage:
+            size = (640, 360)
+            mode = "RGB"
+            def verify(self):
+                pass
+            def convert(self, mode):
+                return self
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "campus.jpg"
+            payload = b"test-image-payload"
+            path.write_bytes(payload)
+            digest = hashlib.sha256(payload).hexdigest()
+            original_image = module.Image
+            try:
+                calls = []
+                module.Image = types.SimpleNamespace(
+                    open=lambda stream: (calls.append(True) or ValidImage())
+                )
+                base = {"title": "清华大学校园风景", "license": "CC BY 4.0",
+                        "filterVersion": "campus-filter-v3"}
+
+                # A valid v3 digest may use the fast path without decoding the image.
+                self.assertTrue(module.validate_existing_image(
+                    path, {**base, "sha256": digest}
+                ))
+                self.assertEqual([], calls)
+
+                # Missing digest must trigger full image inspection, not fast-path acceptance.
+                self.assertTrue(module.validate_existing_image(path, base))
+                self.assertEqual(2, len(calls))
+
+                # Malformed or mismatched supplied digests fail closed.
+                self.assertFalse(module.validate_existing_image(
+                    path, {**base, "sha256": "not-a-sha256"}
+                ))
+                self.assertFalse(module.validate_existing_image(
+                    path, {**base, "sha256": "0" * 64}
+                ))
+            finally:
+                module.Image = original_image
+
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
         transition=(ROOT/'Services/WallpaperTransitionService.cs').read_text(encoding='utf-8')
