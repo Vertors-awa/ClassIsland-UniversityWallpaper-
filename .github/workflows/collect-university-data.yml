@@ -31,10 +31,11 @@ jobs:
           sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
           python -m pip install --upgrade pip
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install transformers==4.49.0 sentencepiece==0.2.0 requests beautifulsoup4 pillow opencv-python-headless pytesseract
+          python -m pip install transformers==4.49.0 sentencepiece==0.2.0 protobuf==5.29.5 requests beautifulsoup4 pillow opencv-python-headless pytesseract
       - name: Preflight SigLIP tokenizer, weights and inference
         run: |
           python - <<'PY'
+          import google.protobuf
           import sentencepiece
           import torch
           from PIL import Image
@@ -57,7 +58,7 @@ jobs:
           with torch.inference_mode():
               outputs = model(**inputs)
           assert outputs.logits_per_image.shape == (1, len(labels)), outputs.logits_per_image.shape
-          print("SigLIP preflight passed:", model_id, "logits shape", tuple(outputs.logits_per_image.shape))
+          print("SigLIP preflight passed:", model_id, "logits shape", tuple(outputs.logits_per_image.shape), "protobuf", google.protobuf.__version__)
           PY
       - name: Download last published data for scheduled full collection
         if: github.event_name == 'schedule'
