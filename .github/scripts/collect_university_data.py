@@ -74,22 +74,24 @@ def get(url, timeout=12, headers=None):
         session.trust_env=False
         session.headers.update(HEADERS)
         if headers: session.headers.update(headers)
-        for _ in range(6):
+        for _ in range(4):
             host=urlparse(current).hostname or ""
-            for attempt in range(4):
-                # Serialize requests per host to avoid bursts against public APIs.
-                with HOST_RATE_LOCK:
+            with HOST_RATE_LOCK:
+                host_lock=HOST_LOCKS.setdefault(host,threading.Lock())
+            for attempt in range(2):
+                # Rate-limit independently per host; never hold the global map lock while sleeping.
+                with host_lock:
                     now=time.monotonic()
                     wait=max(0.0,HOST_MIN_INTERVAL-(now-HOST_LAST_REQUEST.get(host,0.0)))
                     if wait: time.sleep(wait)
                     HOST_LAST_REQUEST[host]=time.monotonic()
                 with NETWORK_REQUEST_SLOTS:
                     validate_public_url(current)
-                    response=session.get(current,timeout=(10,timeout),allow_redirects=False)
-                if response.status_code in (429,500,502,503,504) and attempt < 3:
+                    response=session.get(current,timeout=(5,min(timeout,12)),allow_redirects=False)
+                if response.status_code in (429,500,502,503,504) and attempt < 1:
                     retry_after=response.headers.get("Retry-After","")
-                    try: delay=min(30.0,max(1.0,float(retry_after)))
-                    except (TypeError,ValueError): delay=min(20.0,2.0**(attempt+1))
+                    try: delay=min(5.0,max(1.0,float(retry_after)))
+                    except (TypeError,ValueError): delay=2.0
                     response.close()
                     time.sleep(delay)
                     continue
