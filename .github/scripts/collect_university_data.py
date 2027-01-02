@@ -162,7 +162,9 @@ def text_sources(school):
             summary = re.sub(r"\s+", " ", page.get("extract","")).strip()
             if not summary:
                 continue
-            result["full"] = (result["full"] + ("\n\n" if result["full"] else "") + summary).strip()
+            result["full"] = (result["full"] + ("
+
+" if result["full"] else "") + summary).strip()
             result["sources"].append({"type":source_type,"title":title,
                 "url":page.get("fullurl") or article_base + quote(title.replace(" ","_")),
                 "language":"zh" if source_type == "zh-wikipedia" else "en",
@@ -177,7 +179,9 @@ def text_sources(school):
         summary = node.get_text(" ", strip=True) if node else ""
         page_title = soup.title.get_text(" ", strip=True) if soup.title else ""
         if summary and (not page_title or school["name"] in page_title):
-            result["full"] = (summary + ("\n\n" + result["full"] if result["full"] else "")).strip()
+            result["full"] = (summary + ("
+
+" + result["full"] if result["full"] else "")).strip()
             result["sources"].append({"type":"baidu-baike","url":baike,"fetchedAt":int(time.time())})
     except Exception as e:
         result["sources"].append({"type":"baidu-baike","url":baike,"error":str(e)[:240]})
@@ -199,7 +203,8 @@ def official_candidates(school):
                 src = img.get("data-src") or img.get("src") or img.get("data-original")
                 if not src: continue
                 title = " ".join([img.get("alt",""), img.get("title",""), Path(urlparse(src).path).name])
-                # Only image-local metadata is evidence; page titles can incorrectly bless unrelated images.\n                if not image_metadata_allowed(title): continue
+                # Only image-local metadata is evidence; page titles can incorrectly bless unrelated images.
+                if not image_metadata_allowed(title): continue
                 found.append({"title":title or school["name"]+" 校园图片","url":urljoin(page,src),"page":page,
                               "license":"undocumented","redistributable":False,"sourceType":"official-site"})
         except Exception:
