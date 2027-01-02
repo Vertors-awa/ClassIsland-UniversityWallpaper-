@@ -51,7 +51,7 @@ def classify_vision_scores(scores, campus_floor=None):
     if len(scores) != len(VISION_LABELS):
         return "review", "invalid-model-output"
     values = [float(value) for value in scores]
-    if any(not (0.0 <= value <= 1.0 for value in values)):
+    if any(not (0.0 <= value <= 1.0) for value in values):
         return "review", "invalid-model-output"
     total = sum(values)
     if not (0.98 <= total <= 1.02):
