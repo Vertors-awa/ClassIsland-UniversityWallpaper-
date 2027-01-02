@@ -18,6 +18,9 @@ jobs:
     timeout-minutes: 90
     env:
       CAMPUS_VISION_MODEL: "1"
+      FLICKR_API_KEY: ${{ secrets.FLICKR_API_KEY }}
+      EUROPEANA_API_KEY: ${{ secrets.EUROPEANA_API_KEY }}
+      SMITHSONIAN_API_KEY: ${{ secrets.SMITHSONIAN_API_KEY }}
       HF_HUB_DISABLE_TELEMETRY: "1"
       TOKENIZERS_PARALLELISM: "false"
     steps:
