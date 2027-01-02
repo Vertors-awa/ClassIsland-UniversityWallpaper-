@@ -84,6 +84,7 @@ public sealed class WallpaperTransitionService
             BitmapSource? foreground = null;
             BitmapSource? blurred = null;
             TransitionTextLayers? textLayers = null;
+            TransitionTextLayers? previousTextLayers = null;
             var useLayered = false;
 
             if (_settings.Data.EnableSubjectProminence)
@@ -115,14 +116,10 @@ public sealed class WallpaperTransitionService
                 _logger.LogInformation("用户已关闭主体突出效果；本次切换使用普通平滑淡化。");
             }
 
-            try
-            {
-                textLayers = CreateTextLayers(reverse ? currentPath : targetPath);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "无法创建独立标题/介绍动画层；保留原壁纸文字并继续普通过渡。");
-            }
+            try { previousTextLayers = CreateTextLayers(currentPath); }
+            catch (Exception ex) { _logger.LogWarning(ex, "无法创建旧壁纸文字淡出层；继续切换。"); }
+            try { textLayers = CreateTextLayers(targetPath); }
+            catch (Exception ex) { _logger.LogWarning(ex, "无法创建新壁纸文字淡入层；继续切换。"); }
 
             for (var i = 0; i < FrameCount; i++)
             {
@@ -143,9 +140,13 @@ public sealed class WallpaperTransitionService
                         var panelOpacity = foregroundProgress;
                         var titleOpacity = Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
                         var descriptionOpacity = Ease(Math.Clamp((t - 0.90) / 0.10, 0, 1));
+                        var oldPanelOpacity = 1 - Ease(Math.Clamp((t - 0.42) / 0.16, 0, 1));
+                        var oldTextOpacity = 1 - Ease(Math.Clamp((t - 0.50) / 0.16, 0, 1));
                         frame = Compose(current, blurred, foreground, backgroundProgress, foregroundOpacity, foregroundScale,
                             textLayers?.Panel, textLayers?.Title, textLayers?.Description,
-                            panelOpacity, titleOpacity, descriptionOpacity);
+                            panelOpacity, titleOpacity, descriptionOpacity,
+                            previousTextLayers?.Panel, previousTextLayers?.Title, previousTextLayers?.Description,
+                            oldPanelOpacity, oldTextOpacity, oldTextOpacity);
                     }
                     else
                     {
@@ -153,12 +154,16 @@ public sealed class WallpaperTransitionService
                         var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (0.80 - phase));
                         foregroundOpacity = 1 - foregroundProgress;
                         var foregroundScale = 1.0 + 0.035 * foregroundProgress;
-                        var titleOpacity = 1 - Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
-                        var descriptionOpacity = 1 - Ease(Math.Clamp((t - 0.90) / 0.10, 0, 1));
-                        var panelOpacity = Math.Max(titleOpacity, descriptionOpacity);
+                        var panelOpacity = foregroundProgress;
+                        var titleOpacity = Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
+                        var descriptionOpacity = Ease(Math.Clamp((t - 0.90) / 0.10, 0, 1));
+                        var oldPanelOpacity = 1 - Ease(Math.Clamp((t - 0.42) / 0.16, 0, 1));
+                        var oldTextOpacity = 1 - Ease(Math.Clamp((t - 0.50) / 0.16, 0, 1));
                         frame = Compose(blurred, target, foreground, backgroundProgress, foregroundOpacity, foregroundScale,
                             textLayers?.Panel, textLayers?.Title, textLayers?.Description,
-                            panelOpacity, titleOpacity, descriptionOpacity);
+                            panelOpacity, titleOpacity, descriptionOpacity,
+                            previousTextLayers?.Panel, previousTextLayers?.Title, previousTextLayers?.Description,
+                            oldPanelOpacity, oldTextOpacity, oldTextOpacity);
                     }
                 }
                 else
@@ -166,15 +171,13 @@ public sealed class WallpaperTransitionService
                     var panelProgress = Ease(Math.Clamp((t - 0.68) / 0.12, 0, 1));
                     var titleProgress = Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
                     var descriptionProgress = Ease(Math.Clamp((t - 0.90) / 0.10, 0, 1));
-                    if (reverse)
-                    {
-                        panelProgress = 1 - panelProgress;
-                        titleProgress = 1 - titleProgress;
-                        descriptionProgress = 1 - descriptionProgress;
-                    }
+                    var oldPanelOpacity = 1 - Ease(Math.Clamp((t - 0.42) / 0.16, 0, 1));
+                    var oldTextOpacity = 1 - Ease(Math.Clamp((t - 0.50) / 0.16, 0, 1));
                     frame = Compose(current, target, null, eased, 0, 1,
                         textLayers?.Panel, textLayers?.Title, textLayers?.Description,
-                        panelProgress, titleProgress, descriptionProgress);
+                        panelProgress, titleProgress, descriptionProgress,
+                        previousTextLayers?.Panel, previousTextLayers?.Title, previousTextLayers?.Description,
+                        oldPanelOpacity, oldTextOpacity, oldTextOpacity);
                 }
 
                 var path = Path.Combine(_frameFolder, $"transition-{token}-{i:D2}.jpg");
@@ -278,12 +281,13 @@ public sealed class WallpaperTransitionService
         catch { return false; }
     }
 
-    private static BitmapSource CreateBlurred(BitmapSource source)
+    private static BitmapSource CreateBlurred(BitmapSource source, int divisor = 12)
     {
         // A low-resolution round trip creates a deterministic, inexpensive soft-focus base.
         // It avoids a full-frame convolution and keeps the animation responsive on CPU-only PCs.
-        var smallWidth = Math.Max(1, source.PixelWidth / 12);
-        var smallHeight = Math.Max(1, source.PixelHeight / 12);
+        var scale = Math.Clamp(divisor, 4, 24);
+        var smallWidth = Math.Max(1, source.PixelWidth / scale);
+        var smallHeight = Math.Max(1, source.PixelHeight / scale);
         return Resize(Resize(source, smallWidth, smallHeight), source.PixelWidth, source.PixelHeight);
     }
 
@@ -338,11 +342,18 @@ public sealed class WallpaperTransitionService
                 2 => new Rect(72, 648, 820, 360),
                 _ => new Rect(1028, 648, 820, 360)
             };
-        var panelAlpha = _settings.Data.GlassStrength switch { 0 => (byte)225, 2 => (byte)125, _ => (byte)180 };
+        var glassStrength = Math.Clamp(_settings.Data.GlassStrength, 0, 2);
+        var blurDivisor = glassStrength switch { 0 => 18, 2 => 6, _ => 12 };
+        var panelAlpha = glassStrength switch { 0 => (byte)125, 2 => (byte)200, _ => (byte)165 };
+        var borderAlpha = glassStrength switch { 0 => (byte)185, 2 => (byte)70, _ => (byte)125 };
+        var glassBackground = CreateBlurred(LoadBitmap(wallpaperPath), blurDivisor);
         var panel = RenderLayer(dc =>
         {
+            dc.PushClip(new RectangleGeometry(panelRect, 28, 28));
+            dc.DrawImage(glassBackground, new Rect(0, 0, width, height));
+            dc.Pop();
             var brush = new SolidColorBrush(Color.FromArgb(panelAlpha, 12, 22, 38));
-            var pen = new Pen(new SolidColorBrush(Color.FromArgb(85, 255, 255, 255)), 1.2);
+            var pen = new Pen(new SolidColorBrush(Color.FromArgb(borderAlpha, 255, 255, 255)), 1.2);
             dc.DrawRoundedRectangle(brush, pen, panelRect, 28, 28);
         });
         var title = RenderLayer(dc =>
@@ -440,7 +451,9 @@ public sealed class WallpaperTransitionService
     private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground,
         double backgroundProgress, double foregroundOpacity, double foregroundScale = 1.0,
         BitmapSource? textPanel = null, BitmapSource? titleLayer = null, BitmapSource? descriptionLayer = null,
-        double panelOpacity = 0, double titleOpacity = 0, double descriptionOpacity = 0)
+        double panelOpacity = 0, double titleOpacity = 0, double descriptionOpacity = 0,
+        BitmapSource? previousPanel = null, BitmapSource? previousTitle = null, BitmapSource? previousDescription = null,
+        double previousPanelOpacity = 0, double previousTitleOpacity = 0, double previousDescriptionOpacity = 0)
     {
         const int width = 1920, height = 1080;
         var visual = new DrawingVisual();
@@ -460,22 +473,18 @@ public sealed class WallpaperTransitionService
                 dc.DrawImage(foreground, foregroundRect);
                 dc.Pop();
             }
-            if (textPanel is not null && panelOpacity > 0)
+            DrawTextLayer(previousPanel, previousPanelOpacity, 0);
+            DrawTextLayer(previousTitle, previousTitleOpacity, -10 * (1 - previousTitleOpacity));
+            DrawTextLayer(previousDescription, previousDescriptionOpacity, -10 * (1 - previousDescriptionOpacity));
+            DrawTextLayer(textPanel, panelOpacity, 0);
+            DrawTextLayer(titleLayer, titleOpacity, 14 * (1 - titleOpacity));
+            DrawTextLayer(descriptionLayer, descriptionOpacity, 16 * (1 - descriptionOpacity));
+
+            void DrawTextLayer(BitmapSource? layer, double opacity, double offsetY)
             {
-                dc.PushOpacity(panelOpacity);
-                dc.DrawImage(textPanel, rect);
-                dc.Pop();
-            }
-            if (titleLayer is not null && titleOpacity > 0)
-            {
-                dc.PushOpacity(titleOpacity);
-                dc.DrawImage(titleLayer, rect);
-                dc.Pop();
-            }
-            if (descriptionLayer is not null && descriptionOpacity > 0)
-            {
-                dc.PushOpacity(descriptionOpacity);
-                dc.DrawImage(descriptionLayer, rect);
+                if (layer is null || opacity <= 0) return;
+                dc.PushOpacity(Math.Clamp(opacity, 0, 1));
+                dc.DrawImage(layer, new Rect(0, offsetY, width, height));
                 dc.Pop();
             }
         }

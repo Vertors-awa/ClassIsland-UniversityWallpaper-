@@ -36,6 +36,10 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn('InferenceSession',transition)
         self.assertIn('.subject.png',transition)
         self.assertIn('CreateFinalWallpaperPath',transition)
+        self.assertIn('previousTextLayers',transition)
+        self.assertIn('14 * (1 - titleOpacity)',transition)
+        self.assertIn('16 * (1 - descriptionOpacity)',transition)
+        self.assertIn('glassBackground = CreateBlurred',transition)
         self.assertIn('CopyImageForWallpaper', (ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8'))
 
     def test_incremental_client_contract(self):

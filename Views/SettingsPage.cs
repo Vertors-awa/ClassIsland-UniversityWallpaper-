@@ -531,8 +531,8 @@ public sealed class SettingsPage : SettingsPageBase
     private void UpdateGlassCard(Border border)
     {
         var strength = Math.Clamp(_settings.Data.GlassStrength, 0, 2);
-        var alpha = strength switch { 0 => (byte)218, 2 => (byte)96, _ => (byte)158 };
-        var borderAlpha = strength switch { 0 => (byte)145, 2 => (byte)45, _ => (byte)88 };
+        var alpha = strength switch { 0 => (byte)105, 2 => (byte)190, _ => (byte)150 };
+        var borderAlpha = strength switch { 0 => (byte)165, 2 => (byte)65, _ => (byte)115 };
         var radius = strength switch { 0 => 24, 2 => 14, _ => 19 };
         border.CornerRadius = new CornerRadius(radius);
         border.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlpha, 235, 244, 255));
