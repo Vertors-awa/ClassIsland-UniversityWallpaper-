@@ -138,8 +138,9 @@ jobs:
           print('Vision audit decisions:', vision.get('decisions', {}))
           PY
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: ${{ github.event_name != 'schedule' && 'university-wallpaper-sample-test' || 'university-wallpaper-staging' }}
           path: ${{ github.event_name != 'schedule' && 'wallpaper-data-test/' || 'wallpaper-data/' }}
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
