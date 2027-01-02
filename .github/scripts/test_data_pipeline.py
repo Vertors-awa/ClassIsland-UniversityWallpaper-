@@ -416,6 +416,19 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('"redistributable": True', source)
         self.assertIn('license_name not in LICENSES', source)
 
+    def test_keyless_museum_sources_are_registered_and_fail_closed_on_rights(self):
+        source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        for name in ('cleveland_museum_candidates', 'art_institute_candidates'):
+            self.assertIn(name, source)
+            self.assertIn(name, source[source.index('source_functions='):])
+        cma=source[source.index('def cleveland_museum_candidates('):source.index('def art_institute_candidates(')]
+        aic=source[source.index('def art_institute_candidates('):source.index('def monoroll_candidates(')]
+        self.assertIn('"cc0": 1', cma)
+        self.assertIn('share_license_status', cma)
+        self.assertIn('is_public_domain', aic)
+        self.assertIn('"redistributable": True', cma)
+        self.assertIn('"redistributable": True', aic)
+
     def test_visual_model_is_collection_only_and_never_changes_license_gate(self):
         source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
         workflow = (ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
