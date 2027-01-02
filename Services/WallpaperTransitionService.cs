@@ -141,7 +141,7 @@ public sealed class WallpaperTransitionService
                     if (!reverse)
                     {
                         backgroundProgress = Ease(Math.Min(1, t / phase));
-                        var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
+                        var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (0.80 - phase));
                         foregroundOpacity = foregroundProgress;
                         var foregroundScale = 1.035 - 0.035 * foregroundProgress;
                         var panelOpacity = foregroundProgress;
@@ -157,8 +157,8 @@ public sealed class WallpaperTransitionService
                         var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
                         foregroundOpacity = 1 - foregroundProgress;
                         var foregroundScale = 1.0 + 0.035 * foregroundProgress;
-                        var titleOpacity = 1 - Ease(Math.Clamp((t - phase) / 0.14, 0, 1));
-                        var descriptionOpacity = 1 - Ease(Math.Clamp((t - (phase + 0.12)) / 0.14, 0, 1));
+                        var titleOpacity = 1 - Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
+                        var descriptionOpacity = 1 - Ease(Math.Clamp((t - 0.90) / 0.10, 0, 1));
                         var panelOpacity = Math.Max(titleOpacity, descriptionOpacity);
                         frame = Compose(blurred, target, foreground, backgroundProgress, foregroundOpacity, foregroundScale,
                             textLayers?.Panel, textLayers?.Title, textLayers?.Description,
