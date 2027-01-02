@@ -821,7 +821,7 @@ def inspect_download(candidate, school, dest):
                 sweep_digest = hashlib.sha256(raw).hexdigest()
                 sweep_path = sweep_dir / (sweep_digest + ".jpg")
                 image.save(sweep_path, "JPEG", quality=92, optimize=True)
-                sweep_file = str(sweep_path.relative_to(ROOT)).replace("\\\\", "/")
+                sweep_file = str(sweep_path.relative_to(ROOT)).replace("\\", "/")
             with VISION_AUDIT_LOCK:
                 global VISION_AUDIT_SECONDS
                 VISION_AUDIT_SECONDS += vision_elapsed
