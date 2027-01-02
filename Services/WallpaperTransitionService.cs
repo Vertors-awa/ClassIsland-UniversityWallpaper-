@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -22,6 +24,7 @@ public sealed class WallpaperTransitionService
     private const int DurationMs = 1200;
     private const int FrameCount = 24;
     private readonly string _frameFolder;
+    private readonly string _finalFolder;
     private readonly ILogger _logger;
     private readonly PluginSettings _settings;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -29,9 +32,11 @@ public sealed class WallpaperTransitionService
     public WallpaperTransitionService(PluginOptions options, PluginSettings settings, ILogger<WallpaperTransitionService> logger)
     {
         _frameFolder = Path.Combine(options.ConfigFolder, "Transitions");
+        _finalFolder = Path.Combine(options.ConfigFolder, "RenderedWallpapers");
         _logger = logger;
         _settings = settings;
         Directory.CreateDirectory(_frameFolder);
+        Directory.CreateDirectory(_finalFolder);
     }
 
     public Task<bool> ApplyCampusAsync(WallpaperController wallpaper, string targetPath) =>
@@ -158,7 +163,18 @@ public sealed class WallpaperTransitionService
                 }
                 else
                 {
-                    frame = Compose(current, target, null, eased, 0);
+                    var panelProgress = Ease(Math.Clamp((t - 0.68) / 0.12, 0, 1));
+                    var titleProgress = Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
+                    var descriptionProgress = Ease(Math.Clamp((t - 0.90) / 0.10, 0, 1));
+                    if (reverse)
+                    {
+                        panelProgress = 1 - panelProgress;
+                        titleProgress = 1 - titleProgress;
+                        descriptionProgress = 1 - descriptionProgress;
+                    }
+                    frame = Compose(current, target, null, eased, 0, 1,
+                        textLayers?.Panel, textLayers?.Title, textLayers?.Description,
+                        panelProgress, titleProgress, descriptionProgress);
                 }
 
                 var path = Path.Combine(_frameFolder, $"transition-{token}-{i:D2}.jpg");
@@ -185,15 +201,49 @@ public sealed class WallpaperTransitionService
 
     private bool ApplyTargetOrRestore(WallpaperController wallpaper, string targetPath, bool reverse)
     {
-        if (wallpaper.ApplyTransitionFrame(targetPath)) return true;
+        string finalPath = targetPath;
+        try { finalPath = CreateFinalWallpaperPath(targetPath); }
+        catch (Exception ex) { _logger.LogWarning(ex, "无法生成最终文字合成壁纸；尝试应用原始图片。"); }
+        if (wallpaper.ApplyTransitionFrame(finalPath)) return true;
+        if (!string.Equals(finalPath, targetPath, StringComparison.OrdinalIgnoreCase) &&
+            wallpaper.ApplyTransitionFrame(targetPath)) return true;
         if (!reverse)
         {
             var restored = wallpaper.Restore();
             _logger.LogWarning("目标壁纸应用失败；已尝试恢复原壁纸，恢复结果：{Restored}", restored);
         }
-        // Reverse transitions are recovered by LessonWallpaperService, which also
-        // updates its state after the direct restore succeeds.
         return false;
+    }
+
+    // Windows' desktop wallpaper API accepts one bitmap. Keep source photos and text
+    // metadata separate, then flatten only the final rendered desktop output.
+    private string CreateFinalWallpaperPath(string sourcePath)
+    {
+        var metadataPath = Path.ChangeExtension(sourcePath, ".source.json");
+        var sourceHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sourcePath)));
+        var metadataHash = File.Exists(metadataPath)
+            ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(metadataPath))) : "no-metadata";
+        var settingKey = string.Join("|", "render-v3", _settings.Data.TextPositionLocked, _settings.Data.TextLayoutMode,
+            _settings.Data.ManualTextPositionX.ToString("F4", System.Globalization.CultureInfo.InvariantCulture),
+            _settings.Data.ManualTextPositionY.ToString("F4", System.Globalization.CultureInfo.InvariantCulture),
+            _settings.Data.GlassStrength);
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceHash + "|" + metadataHash + "|" + settingKey)))[..20].ToLowerInvariant();
+        var output = Path.Combine(_finalFolder, Path.GetFileNameWithoutExtension(sourcePath) + "-" + key + ".jpg");
+        if (File.Exists(output) && new FileInfo(output).Length > 0) return output;
+
+        var source = LoadBitmap(sourcePath);
+        var layers = CreateTextLayers(sourcePath);
+        var final = Compose(source, source, null, 1, 0, 1,
+            layers?.Panel, layers?.Title, layers?.Description, 1, 1, 1);
+        SaveJpeg(final, output);
+        try
+        {
+            foreach (var old in Directory.GetFiles(_finalFolder, "*.jpg")
+                .OrderByDescending(File.GetLastWriteTimeUtc).Skip(80))
+                try { File.Delete(old); } catch { }
+        }
+        catch { }
+        return output;
     }
 
     public string GetModelStatus() =>

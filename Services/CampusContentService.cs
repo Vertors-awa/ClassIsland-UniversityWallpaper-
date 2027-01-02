@@ -914,7 +914,9 @@ public sealed class CampusContentService
         var schoolName = school.Name;
         var officialTask = FindOfficialSiteImagesAsync(school, ct, excludedUrls);
         var customTask = _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
-        var monoTask = FindMonoRollImagesAsync(schoolName, ct, excludedUrls);
+        var monoTask = _customSources.Settings.Data.EnablePersonalUseOfficialImages
+            ? FindMonoRollImagesAsync(schoolName, ct, excludedUrls)
+            : Task.FromResult(new List<LicensedImage>());
         var internationalEnabled = _customSources.Settings.Data.EnableInternationalSources;
         var openverseTask = internationalEnabled
             ? FindOpenverseImagesAsync(schoolName, ct, excludedUrls)

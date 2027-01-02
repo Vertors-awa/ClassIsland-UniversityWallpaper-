@@ -154,4 +154,4 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 - MonoRoll and undocumented official-site images are retained as personal-use source metadata only; they are never copied into public release archives. The plugin option for personal-use-only sources is off by default.
 - .github/workflows/process-subjects.yml creates U²-NetP foreground layers and masks in GitHub Actions. The plugin consumes the precomputed assets and does not package an ONNX model.
 - Each university is published as a separate ZIP asset with a SHA-256 digest. The plugin downloads a university package on demand and reuses it until the digest changes.
-- Text metadata remains separate from the source image; the plugin renders it as independent animated layers.
+- Text metadata remains separate from the source image; the plugin animates panel/title/description as independent layers. Windows requires a single final desktop bitmap, so only the rendered output is flattened after the transition; the source photo and metadata remain separate and can be re-rendered without downloading the photo again.

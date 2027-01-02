@@ -90,7 +90,7 @@ public sealed class SettingsPage : SettingsPageBase
 
         var personalOfficialSwitch = new ToggleSwitch
         {
-            Content = "启用无公开再分发许可标志的高校官网 / 省级招考平台图片（仅本机个人非商业使用）",
+            Content = "启用高校官网 / MonoRoll 等仅本机使用来源（无公开再分发许可或仅非商业许可）",
             IsChecked = _settings.Data.EnablePersonalUseOfficialImages
         };
         personalOfficialSwitch.IsCheckedChanged += (_, _) =>

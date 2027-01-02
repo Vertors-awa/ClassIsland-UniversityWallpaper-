@@ -20,6 +20,9 @@ class CatalogTests(unittest.TestCase):
         for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates'):
             self.assertIn(source_name,source)
         self.assertIn('"personalUseCatalog"',source)
+        campus=(ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8')
+        self.assertIn('EnablePersonalUseOfficialImages',campus)
+        self.assertIn('? FindMonoRollImagesAsync',campus)
 
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
@@ -28,6 +31,8 @@ class CatalogTests(unittest.TestCase):
         self.assertNotIn('u2netp.onnx',project)
         self.assertNotIn('InferenceSession',transition)
         self.assertIn('.subject.png',transition)
+        self.assertIn('CreateFinalWallpaperPath',transition)
+        self.assertIn('CopyImageForWallpaper', (ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8'))
 
     def test_incremental_client_contract(self):
         service=(ROOT/'Services/PublishedResourceService.cs').read_text(encoding='utf-8')
