@@ -462,7 +462,7 @@ def internet_archive_candidates(school):
     query_terms=[]
     for name in names:
         query_terms.append(f'(title:("{name}") OR description:("{name}"))')
-    query=" AND ("+" OR ".join(query_terms)+") AND (title:(campus OR university OR school) OR description:(campus OR university OR school)) AND mediatype:(image)"
+    query="("+" OR ".join(query_terms)+") AND (title:(campus OR university OR school) OR description:(campus OR university OR school)) AND mediatype:(image)"
     params={"q":query,"fl[]":["identifier","title","description"],"rows":60,"page":1,"output":"json"}
     data=get(api+"?"+requests.compat.urlencode(params,doseq=True)).json()
     for item in data.get("response",{}).get("docs",[]):
@@ -549,7 +549,7 @@ def loc_candidates(school):
                 "redistributable": True, "sourceType": "loc",
             })
             if len(out) >= 30:
-                break
+                return out
     return out
 
 
