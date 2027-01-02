@@ -98,6 +98,7 @@ jobs:
           vision=diagnostics.get('visionModel', {})
           assert vision.get('enabled') is True, vision
           assert vision.get('model') == 'google/siglip-base-patch16-224', vision
+          assert vision.get('promptVersion') == 'campus-v2', vision
           decisions=vision.get('decisions', {})
           assert decisions.get('error', 0) == 0, decisions
           audit=diagnostics.get('visionAudit', [])
@@ -124,6 +125,7 @@ jobs:
           vision=diagnostics.get('visionModel', {})
           assert vision.get('enabled') is True, vision
           assert vision.get('model') == 'google/siglip-base-patch16-224', vision
+          assert vision.get('promptVersion') == 'campus-v2', vision
           assert vision.get('decisions', {}).get('error', 0) == 0, vision
           no_images=[x['name'] for x in diagnostics['schools'] if x['status']=='no-qualified-public-image']
           print('Index validation passed:', d['universityCount'], 'published schools; scanned 112; no licensed image:', len(no_images))
