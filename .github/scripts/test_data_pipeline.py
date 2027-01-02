@@ -1,5 +1,34 @@
-import hashlib, importlib.util, json, pathlib, tempfile, unittest, zipfile
+import hashlib, importlib.util, json, pathlib, tempfile, unittest, zipfile, sys, types
 ROOT=pathlib.Path(__file__).resolve().parents[2]
+
+class PlainText:
+    def __init__(self, value):
+        self.value = value
+    def get_text(self, *args, **kwargs):
+        return self.value
+
+
+def load_collector_module():
+    # The tested helpers are pure metadata filters; stub network/image dependencies
+    # so the unit tests remain runnable in the lightweight CI validation job.
+    fake_requests = types.ModuleType('requests')
+    fake_requests.compat = types.SimpleNamespace()
+    fake_bs4 = types.ModuleType('bs4')
+    fake_bs4.BeautifulSoup = lambda value, *args, **kwargs: PlainText(value)
+    fake_pil = types.ModuleType('PIL')
+    fake_pil.Image = types.SimpleNamespace()
+    modules = {'requests': fake_requests, 'bs4': fake_bs4, 'PIL': fake_pil}
+    previous = {key: sys.modules.get(key) for key in modules}
+    try:
+        sys.modules.update(modules)
+        return load_module(ROOT/'.github/scripts/collect_university_data.py', 'collector_behavior_test')
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                sys.modules.pop(key, None)
+            else:
+                sys.modules[key] = value
+
 
 def load_module(path, name):
     spec=importlib.util.spec_from_file_location(name, path)
@@ -45,7 +74,7 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('? FindMonoRollImagesAsync',campus)
 
     def test_wikipedia_match_requires_school_identity(self):
-        module=load_module(ROOT/'.github/scripts/collect_university_data.py','collector_wiki_test')
+        module=load_collector_module()
         school='清华大学'
         self.assertTrue(module.wiki_hit_is_relevant(school, {'title':'清华大学'}))
         self.assertTrue(module.wiki_hit_is_relevant(school, {
@@ -62,7 +91,7 @@ class CatalogTests(unittest.TestCase):
         }))
 
     def test_shared_image_metadata_filter(self):
-        module=load_module(ROOT/'.github/scripts/collect_university_data.py','collector_image_filter_test')
+        module=load_collector_module()
         self.assertTrue(module.image_metadata_allowed('清华大学校园风景与图书馆'))
         self.assertTrue(module.image_metadata_allowed('University campus landscape'))
         self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
