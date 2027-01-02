@@ -456,13 +456,19 @@ def commons_candidates(school):
 
 def internet_archive_candidates(school):
     api="https://archive.org/advancedsearch.php"
-    query=f'title:("{school["name"]}") AND (title:(campus OR university OR school) OR description:("{school["name"]}")) AND mediatype:("image")'
-    params={"q":query,"fl[]":["identifier","title","description"],"rows":30,"page":1,"output":"json"}
-    data=get(api+"?"+requests.compat.urlencode(params,doseq=True)).json()
     out=[]
+    seen_identifiers=set()
+    names=school_search_names(school)
+    query_terms=[]
+    for name in names:
+        query_terms.append(f'(title:("{name}") OR description:("{name}"))')
+    query=" AND ("+" OR ".join(query_terms)+") AND (title:(campus OR university OR school) OR description:(campus OR university OR school)) AND mediatype:(image)"
+    params={"q":query,"fl[]":["identifier","title","description"],"rows":60,"page":1,"output":"json"}
+    data=get(api+"?"+requests.compat.urlencode(params,doseq=True)).json()
     for item in data.get("response",{}).get("docs",[]):
         identifier=item.get("identifier","")
-        if not identifier: continue
+        if not identifier or identifier in seen_identifiers: continue
+        seen_identifiers.add(identifier)
         metadata=get(f"https://archive.org/metadata/{identifier}").json()
         meta=metadata.get("metadata",{})
         rights=str(meta.get("licenseurl") or meta.get("rights") or "").strip()
@@ -496,8 +502,6 @@ def internet_archive_candidates(school):
 def loc_candidates(school):
     """Search Library of Congress photos; accept only explicit, whitelisted item-level licenses."""
     api = "https://www.loc.gov/photos/"
-    params = {"q": f'"{school["name"]}" campus', "fo": "json", "c": 30}
-    data = get(api + "?" + requests.compat.urlencode(params)).json()
     license_map = {
         "cc0": "CC0", "cc0 1.0": "CC0", "public domain": "Public domain",
         "cc by 2.0": "CC BY 2.0", "cc by 3.0": "CC BY 3.0", "cc by 4.0": "CC BY 4.0",
@@ -511,33 +515,41 @@ def loc_candidates(school):
         "https://creativecommons.org/licenses/by-sa/4.0/": "CC BY-SA 4.0",
     }
     out = []
-    for item in data.get("results", []):
-        rights = str(item.get("rights") or item.get("rights_statement") or "").strip().lower()
-        license_name = license_map.get(rights)
-        if license_name not in LICENSES:
-            continue
-        title = str(item.get("title") or "")
-        description = str(item.get("description") or "")
-        if not image_metadata_allowed(title, description):
-            continue
-        images = item.get("image_url") or item.get("image_urls") or []
-        if isinstance(images, str):
-            images = [images]
-        image_url = next((value for value in reversed(images) if isinstance(value, str) and value.startswith("https://")), "")
-        if not image_url:
-            continue
-        creator = item.get("contributor") or item.get("creator") or ""
-        if isinstance(creator, list):
-            creator = ", ".join(str(value) for value in creator)
-        if license_name.startswith(("CC BY", "CC BY-SA")) and not creator:
-            continue
-        out.append({
-            "title": title, "url": image_url, "page": item.get("url") or item.get("id"),
-            "license": license_name, "licenseUrl": rights, "artist": str(creator),
-            "redistributable": True, "sourceType": "loc",
-        })
-        if len(out) >= 30:
-            break
+    seen_items = set()
+    for name in school_search_names(school):
+        params = {"q": f'"{name}" campus', "fo": "json", "c": 30}
+        data = get(api + "?" + requests.compat.urlencode(params)).json()
+        for item in data.get("results", []):
+            item_key = str(item.get("id") or item.get("url") or item.get("title") or "")
+            if item_key in seen_items:
+                continue
+            seen_items.add(item_key)
+            rights = str(item.get("rights") or item.get("rights_statement") or "").strip().lower()
+            license_name = license_map.get(rights)
+            if license_name not in LICENSES:
+                continue
+            title = str(item.get("title") or "")
+            description = str(item.get("description") or "")
+            if not image_metadata_allowed(title, description):
+                continue
+            images = item.get("image_url") or item.get("image_urls") or []
+            if isinstance(images, str):
+                images = [images]
+            image_url = next((value for value in reversed(images) if isinstance(value, str) and value.startswith("https://")), "")
+            if not image_url:
+                continue
+            creator = item.get("contributor") or item.get("creator") or ""
+            if isinstance(creator, list):
+                creator = ", ".join(str(value) for value in creator)
+            if license_name.startswith(("CC BY", "CC BY-SA")) and not creator:
+                continue
+            out.append({
+                "title": title, "url": image_url, "page": item.get("url") or item.get("id"),
+                "license": license_name, "licenseUrl": rights, "artist": str(creator),
+                "redistributable": True, "sourceType": "loc",
+            })
+            if len(out) >= 30:
+                break
     return out
 
 
