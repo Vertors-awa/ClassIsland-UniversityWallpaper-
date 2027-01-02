@@ -363,27 +363,27 @@ class CatalogTests(unittest.TestCase):
         module = load_collector_module()
         count = len(module.VISION_LABELS)
         self.assertEqual(8, count)
-        campus = [0.01] * count
+        campus = [0.02] * count
         campus[0] = 0.68
         campus[5] = 0.20
         module.VISION_AUDIT_PROFILE = 'strict'
         self.assertEqual(('pass', 'campus-scene-mobileclip2'), module.classify_vision_scores(campus))
-        signage = [0.01] * count
+        signage = [0.02] * count
         signage[0] = 0.10
-        signage[1] = 0.80
+        signage[1] = 0.78
         self.assertEqual(('reject', 'signage'), module.classify_vision_scores(signage))
-        graphic = [0.01] * count
+        graphic = [0.02] * count
         graphic[0] = 0.20
-        graphic[7] = 0.70
+        graphic[7] = 0.68
         self.assertEqual(('reject', 'graphic_or_collage'), module.classify_vision_scores(graphic))
-        relaxed = [0.01] * count
+        relaxed = [0.09] * count
         relaxed[0] = 0.24
         relaxed[5] = 0.22
         module.VISION_AUDIT_PROFILE = 'relaxed'
         self.assertEqual(('pass', 'campus-scene-mobileclip2'), module.classify_vision_scores(relaxed))
-        unrelated = [0.01] * count
+        unrelated = [0.02] * count
         unrelated[0] = 0.20
-        unrelated[6] = 0.70
+        unrelated[6] = 0.68
         self.assertEqual(('reject', 'unrelated_scene'), module.classify_vision_scores(unrelated))
         self.assertEqual(('review', 'invalid-model-output'), module.classify_vision_scores([0.1]))
         self.assertEqual(('review', 'invalid-model-output'), module.classify_vision_scores([0.1] * 7 + [float('nan')]))
