@@ -21,6 +21,13 @@ VISION_MODEL_STATE = {"model": None, "processor": None, "error": None}
 VISION_AUDIT_LOCK = threading.Lock()
 VISION_AUDIT_COUNTS = {"pass": 0, "reject": 0, "review": 0, "error": 0}
 VISION_AUDIT_RECORDS = []
+VISION_SWEEP_ENABLED = os.environ.get("CAMPUS_VISION_SWEEP", "0") == "1"
+VISION_SWEEP_FLOORS = (0.000005, 0.00001, 0.000025, 0.00005)
+VISION_SWEEP_COUNTS = {
+    f"{floor:.8f}": {"pass": 0, "reject": 0, "review": 0}
+    for floor in VISION_SWEEP_FLOORS
+}
+VISION_AUDIT_SECONDS = 0.0
 # Use broader, visually grounded descriptions so ordinary campus architecture and
 # outdoor scenery are recognized even when the image contains no readable university
 # name. Keep explicit exclusion classes for posters, portraits and non-photo graphics.
@@ -39,7 +46,7 @@ VISION_LABELS = [
     "Non-photographic or composited content: screenshot, map, diagram, collage, montage, logo, emblem, QR code, illustration, rendering or graphic design.",
 ]
 
-def classify_vision_scores(scores):
+def classify_vision_scores(scores, campus_floor=None):
     """Classify SigLIP scores using a strict production or relaxed sample profile.
 
     SigLIP's sigmoid outputs in the previous five-school run were around 1e-6 to
@@ -69,7 +76,8 @@ def classify_vision_scores(scores):
         reject_floor = max(0.0005, campus * 2.0)
         if strongest >= reject_floor:
             return "reject", strongest_name
-        if campus >= 0.00005:
+        required_floor = 0.00005 if campus_floor is None else float(campus_floor)
+        if campus >= required_floor:
             return "pass", "campus-scene-relaxed"
         return "review", "below-relaxed-campus-floor"
     if strongest >= 0.42 and strongest >= campus + 0.08:
@@ -77,6 +85,20 @@ def classify_vision_scores(scores):
     if campus >= 0.32 and strongest < campus + 0.08:
         return "pass", "campus-scene"
     return "review", "ambiguous-visual-content"
+
+
+def evaluate_vision_thresholds(scores):
+    """Evaluate the same SigLIP output at several sample-only campus floors."""
+    results = []
+    for floor in VISION_SWEEP_FLOORS:
+        verdict, reason = classify_vision_scores(scores, campus_floor=floor)
+        results.append({
+            "campusFloor": floor,
+            "verdict": verdict,
+            "reason": reason,
+        })
+    return results
+
 
 def load_vision_model():
     if VISION_MODEL_STATE["model"] is not None:
@@ -773,6 +795,7 @@ def inspect_download(candidate, school, dest):
         # Model inspection runs after deterministic checks and before saving bytes.
         # Review/reject/error all fail closed; only a confident campus-scene result passes.
         if VISION_MODEL_ENABLED:
+            vision_started = time.monotonic()
             try:
                 verdict, vision_reason, vision_scores = inspect_with_vision_model(image)
             except Exception as exc:
@@ -785,13 +808,34 @@ def inspect_download(candidate, school, dest):
                         "reason": f"{type(exc).__name__}: {exc}"[:240],
                     })
                 return None
+            vision_elapsed = time.monotonic() - vision_started
+            sweep = evaluate_vision_thresholds(vision_scores) if (
+                COLLECTION_TEST_MODE and VISION_SWEEP_ENABLED and VISION_AUDIT_PROFILE == "relaxed"
+            ) else []
+            sweep_file = None
+            if verdict != "pass" and sweep and any(x["verdict"] == "pass" for x in sweep):
+                # Lower-threshold candidates are quarantined under staging only;
+                # they never enter the published university index.
+                sweep_dir = DATA / "staging" / "vision-sweep" / dest.parent.name
+                sweep_dir.mkdir(parents=True, exist_ok=True)
+                sweep_digest = hashlib.sha256(raw).hexdigest()
+                sweep_path = sweep_dir / (sweep_digest + ".jpg")
+                image.save(sweep_path, "JPEG", quality=92, optimize=True)
+                sweep_file = str(sweep_path.relative_to(ROOT)).replace("\\\\", "/")
             with VISION_AUDIT_LOCK:
+                global VISION_AUDIT_SECONDS
+                VISION_AUDIT_SECONDS += vision_elapsed
+                for result in sweep:
+                    bucket = VISION_SWEEP_COUNTS[f"{result['campusFloor']:.8f}"]
+                    bucket[result["verdict"]] += 1
                 VISION_AUDIT_RECORDS.append({
                     "title": candidate.get("title", ""),
                     "sourceType": candidate.get("sourceType", ""),
                     "verdict": verdict,
                     "reason": vision_reason,
                     "scores": vision_scores,
+                    "thresholdSweep": sweep,
+                    "quarantineFile": sweep_file,
                 })
             if verdict != "pass":
                 return None
@@ -860,6 +904,8 @@ def main():
         with VISION_AUDIT_LOCK:
             vision_counts = dict(VISION_AUDIT_COUNTS)
             vision_records = list(VISION_AUDIT_RECORDS)
+            sweep_counts = {key: dict(value) for key, value in VISION_SWEEP_COUNTS.items()}
+            vision_audit_seconds = round(VISION_AUDIT_SECONDS, 3)
         index = {
             "schemaVersion": 1,
             "generatedAt": int(time.time()),
@@ -908,8 +954,12 @@ def main():
                 "model": VISION_MODEL_ID if VISION_MODEL_ENABLED else None,
                 "promptVersion": VISION_PROMPT_VERSION if VISION_MODEL_ENABLED else None,
                 "profile": VISION_AUDIT_PROFILE,
-                "decisionVersion": "campus-v3-thresholds-v2",
+                "decisionVersion": "campus-v3-thresholds-v3-sweep",
                 "decisions": vision_counts,
+                "sweepEnabled": bool(COLLECTION_TEST_MODE and VISION_SWEEP_ENABLED and VISION_AUDIT_PROFILE == "relaxed"),
+                "thresholdSweepFloors": list(VISION_SWEEP_FLOORS) if COLLECTION_TEST_MODE and VISION_SWEEP_ENABLED else [],
+                "thresholdSweepCounts": sweep_counts if COLLECTION_TEST_MODE and VISION_SWEEP_ENABLED else {},
+                "inferenceSeconds": vision_audit_seconds,
             },
             "visionAudit": vision_records,
             "schools": sorted(diagnostics_snapshot, key=lambda x: x["id"]),
