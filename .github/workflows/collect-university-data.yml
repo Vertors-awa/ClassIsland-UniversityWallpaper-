@@ -31,7 +31,7 @@ jobs:
           sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
           python -m pip install --upgrade pip
           python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install open_clip_torch==2.31.0 requests beautifulsoup4 pillow opencv-python-headless pytesseract
+          python -m pip install open_clip_torch==3.2.0 requests beautifulsoup4 pillow opencv-python-headless pytesseract
       - name: Preflight MobileCLIP2-S0 tokenizer, weights and inference
         run: |
           python - <<'PY'
