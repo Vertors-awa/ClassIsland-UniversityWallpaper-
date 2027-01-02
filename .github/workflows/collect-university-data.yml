@@ -71,6 +71,8 @@ jobs:
       - name: Collect selected sample universities
         if: github.event_name != 'schedule'
         timeout-minutes: 5
+        env:
+          CAMPUS_VISION_PROFILE: "relaxed"
         run: >-
           python .github/scripts/collect_university_data.py
           --school-ids "${{ inputs.school_ids || 'key-003,key-007,key-062,key-073,key-090' }}"
@@ -101,6 +103,8 @@ jobs:
           assert vision.get('enabled') is True, vision
           assert vision.get('model') == 'google/siglip-base-patch16-224', vision
           assert vision.get('promptVersion') == 'campus-v3', vision
+          assert vision.get('profile') == 'relaxed', vision
+          assert vision.get('decisionVersion') == 'campus-v3-thresholds-v2', vision
           decisions=vision.get('decisions', {})
           assert decisions.get('error', 0) == 0, decisions
           audit=diagnostics.get('visionAudit', [])
