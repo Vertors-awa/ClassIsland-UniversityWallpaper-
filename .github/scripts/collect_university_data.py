@@ -109,8 +109,9 @@ def wiki_hit_is_relevant(school_name, hit):
         return True
     if school_name not in title:
         return False
-    context = title + " " + BeautifulSoup(hit.get("snippet", ""), "html.parser").get_text(" ", strip=True)
-    return bool(WIKI_INSTITUTION.search(context)) and not bool(WIKI_UNRELATED.search(title))
+    snippet = BeautifulSoup(hit.get("snippet", ""), "html.parser").get_text(" ", strip=True)
+    context_without_school_name = (title + " " + snippet).replace(school_name, " ")
+    return bool(WIKI_INSTITUTION.search(context_without_school_name)) and not bool(WIKI_UNRELATED.search(title))
 
 
 def image_metadata_allowed(title, description=""):
