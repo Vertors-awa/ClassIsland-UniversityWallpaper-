@@ -885,11 +885,30 @@ public sealed class CampusContentService
         candidates.AddRange(commonsTask.Result);
 
         var blocked = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
-        candidates = candidates
-            .Where(image => !string.IsNullOrWhiteSpace(image.DownloadUrl) &&
-                excludedUrls?.Contains(image.DownloadUrl) != true &&
-                !IsGraphicCandidate(image.Title + " " + image.DownloadUrl) &&
-                IsUniversityPhotoCandidate(schoolName + " " + image.Title + " " + image.SourcePage, schoolName, blocked))
+        var filenameFiltered = new List<LicensedImage>();
+        foreach (var image in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(image.DownloadUrl) || excludedUrls?.Contains(image.DownloadUrl) == true ||
+                IsGraphicCandidate(image.Title + " " + image.DownloadUrl) ||
+                !IsUniversityPhotoCandidate(schoolName + " " + image.Title + " " + image.SourcePage, schoolName, blocked))
+                continue;
+
+            var filenameSignal = EvaluateFilenameSignal(image.DownloadUrl);
+            if (filenameSignal.Reject)
+            {
+                lock (LastSourceDiagnosticsLock)
+                    LastCustomImageDiagnostics.Add($"文件名过滤拒绝候选（{schoolName} / {image.Title}）：{filenameSignal.Reason}");
+                continue;
+            }
+
+            if (filenameSignal.Penalty > 0)
+            {
+                lock (LastSourceDiagnosticsLock)
+                    LastCustomImageDiagnostics.Add($"文件名宣传倾向降权（{schoolName} / {image.Title}）：-{filenameSignal.Penalty}；{filenameSignal.Reason}");
+            }
+            filenameFiltered.Add(image);
+        }
+        candidates = filenameFiltered
             .GroupBy(image => image.DownloadUrl, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.First())
             .ToList();
@@ -920,6 +939,8 @@ public sealed class CampusContentService
     {
         var title = image.Title ?? string.Empty;
         var score = 0;
+        var filenameSignal = EvaluateFilenameSignal(image.DownloadUrl);
+        score -= filenameSignal.Penalty;
         if (title.Contains(school.Name, StringComparison.OrdinalIgnoreCase)) score += 80;
         var campusTerms = new[] { "校园", "校园风光", "校园风貌", "校园景色", "校区", "教学楼", "图书馆", "操场", "campus", "university grounds" };
         score += campusTerms.Count(term => title.Contains(term, StringComparison.OrdinalIgnoreCase)) * 12;
@@ -944,14 +965,67 @@ public sealed class CampusContentService
 
     private static bool IsGraphicCandidate(string value)
     {
+        // Strong graphic identifiers remain hard rejects regardless of the source site.
+        // Generic publicity wording is deliberately handled as a filename score penalty below.
         string[] rejected =
         {
-            "二维码", "扫码", "qrcode", "qr-code", "qr_code", "qr code", "poster", "海报", "宣传图",
-            "宣传海报", "招生简章", "招生宣传", "截图", "截屏", "screenshot", "screen-shot",
-            "logo", "校徽", "徽标", "标志", "公众号", "微信", "wechat", "avatar", "头像",
-            "证件照", "证书", "地图导览", "校园地图", "icon", "banner", "广告"
+            "二维码", "扫码", "qrcode", "qr-code", "qr_code", "qr code",
+            "截图", "截屏", "screenshot", "screen-shot",
+            "logo", "校徽", "校标", "徽标", "标志", "emblem", "crest",
+            "公众号", "微信", "wechat", "avatar", "头像",
+            "证件照", "证书", "地图导览", "校园地图", "icon"
         };
         return rejected.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static (bool Reject, int Penalty, string Reason) EvaluateFilenameSignal(string downloadUrl)
+    {
+        string fileName;
+        try
+        {
+            if (!Uri.TryCreate(downloadUrl, UriKind.Absolute, out var uri))
+                return (false, 0, "无法从 URL 提取文件名，交由其他过滤方式判断。");
+
+            var escapedPath = uri.GetComponents(UriComponents.Path, UriFormat.UriEscaped);
+            var lastSegment = escapedPath.Split('/', StringSplitOptions.RemoveEmptyEntries).LastOrDefault() ?? string.Empty;
+            fileName = Uri.UnescapeDataString(lastSegment);
+            fileName = System.IO.Path.GetFileNameWithoutExtension(fileName.Replace('\\', '/'));
+        }
+        catch
+        {
+            return (false, 0, "文件名解析失败，未据此拒绝候选。");
+        }
+
+        if (string.IsNullOrWhiteSpace(fileName))
+            return (false, 0, "URL 不含可识别文件名，继续其他过滤。");
+
+        string[] strongNegative =
+        {
+            "二维码", "扫码", "qrcode", "qr-code", "qr_code", "qr code",
+            "logo", "校徽", "校标", "徽标", "标志", "emblem", "crest",
+            "截图", "截屏", "screenshot", "screen-shot",
+            "avatar", "头像", "icon", "证件照", "证书"
+        };
+        var hardMatch = strongNegative.FirstOrDefault(word =>
+            fileName.Contains(word, StringComparison.OrdinalIgnoreCase));
+        if (hardMatch is not null)
+            return (true, 0, $"文件名“{fileName}”命中强负面关键词“{hardMatch}”。");
+
+        string[] publicityTerms =
+        {
+            "poster", "海报", "宣传", "招生", "promotion", "promotional",
+            "brochure", "flyer", "campaign", "advert", "advertisement", "广告"
+        };
+        var softMatches = publicityTerms
+            .Where(word => fileName.Contains(word, StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (softMatches.Length == 0)
+            return (false, 0, $"文件名“{fileName}”未命中负面关键词。");
+
+        // Multiple publicity terms increase the penalty, but never reject by filename alone.
+        var penalty = Math.Min(45, 18 + (softMatches.Length - 1) * 9);
+        return (false, penalty, $"文件名“{fileName}”命中宣传类关键词：{string.Join("、", softMatches)}；保留候选并降低排序。");
     }
 
     private async Task<List<LicensedImage>> FindMonoRollImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
