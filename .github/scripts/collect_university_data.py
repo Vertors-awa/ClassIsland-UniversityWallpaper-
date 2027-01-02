@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
 BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot|拼图|collage|montage", re.I)
 PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广告|招生简章|宣传片|promotion|promotional|admission", re.I)
+PERSON_OR_EVENT = re.compile(r"人像|肖像|合影|集体照|毕业照|军训|活动现场|活动照|人群|人物|crowd|portrait|group[-_ ]?photo|graduation|event|people|ceremony", re.I)
+WIKI_INSTITUTION = re.compile(r"大学|学院|高校|学校|university|college|institute", re.I)
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|校门|景观|风景|建筑|广场|庭院|湖|林荫道|campus|university|college|building|library|landscape|scenic|architecture|gate|courtyard|garden|quad", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
@@ -98,6 +100,23 @@ def load_schools():
             school["officialHomepage"] = fallback.get("Source")
     return schools
 
+def wiki_hit_is_relevant(school_name, hit):
+    """Reject loosely related Wikipedia search hits; exact school titles are preferred."""
+    title = BeautifulSoup(hit.get("title", ""), "html.parser").get_text(" ", strip=True).strip()
+    if title == school_name:
+        return True
+    if school_name not in title:
+        return False
+    context = title + " " + BeautifulSoup(hit.get("snippet", ""), "html.parser").get_text(" ", strip=True)
+    return bool(WIKI_INSTITUTION.search(context)) and not bool(re.search(r"校友|人物|校区列表|院系列表|alumni|notable people", title, re.I))
+
+
+def image_metadata_allowed(title, description=""):
+    """Metadata-only image relevance/person filter; does not inspect image pixels."""
+    text = " ".join((title or "", description or ""))
+    return not BLOCK.search(text) and not PERSON_OR_EVENT.search(text) and bool(CAMPUS.search(text))
+
+
 def text_sources(school):
     result = {"name": school["name"], "province": school.get("province") or "", "city": school.get("location") or "",
               "concise": "", "full": school.get("fallbackDescription") or "", "sources": [], "translation_pending": True}
@@ -128,7 +147,7 @@ def text_sources(school):
             if not hits:
                 continue
             hit = next((x for x in hits if x.get("title","").strip() == school["name"]),
-                       next((x for x in hits if school["name"] in x.get("title","")), None))
+                       next((x for x in hits if wiki_hit_is_relevant(school["name"], x)), None))
             if not hit:
                 continue
             title = hit["title"]
@@ -177,8 +196,7 @@ def official_candidates(school):
                 src = img.get("data-src") or img.get("src") or img.get("data-original")
                 if not src: continue
                 title = " ".join([img.get("alt",""), img.get("title",""), Path(urlparse(src).path).name])
-                if BLOCK.search(title): continue
-                if not CAMPUS.search(title) and school["name"] not in title: continue
+                if not image_metadata_allowed(title + " " + soup.title.get_text(" ", strip=True) if soup.title else title): continue
                 found.append({"title":title or school["name"]+" 校园图片","url":urljoin(page,src),"page":page,
                               "license":"undocumented","redistributable":False,"sourceType":"official-site"})
         except Exception:
@@ -198,7 +216,7 @@ def commons_candidates(school):
     for page in (data.get("query",{}).get("pages",{}) or {}).values():
         info=(page.get("imageinfo") or [{}])[0]; meta=info.get("extmetadata",{})
         title=page.get("title","")
-        if BLOCK.search(title) or re.search(r"人像|合影|集体照|毕业照|军训|活动现场|人群|crowd|portrait|group photo|graduation|event|people", title, re.I) or not CAMPUS.search(title): continue
+        if not image_metadata_allowed(title): continue
         license_name=meta.get("LicenseShortName",{}).get("value","")
         artist=BeautifulSoup(meta.get("Artist",{}).get("value",""),"html.parser").get_text(" ",strip=True)
         if license_name not in LICENSES: continue
@@ -217,7 +235,7 @@ def openverse_candidates(school):
     out=[]
     for item in data.get("results",[]):
         title = " ".join([item.get("title",""), item.get("description","")])
-        if BLOCK.search(title) or re.search(r"人像|合影|集体照|毕业照|军训|活动现场|人群|crowd|portrait|group photo|graduation|event|people", title, re.I) or not CAMPUS.search(title): continue
+        if not image_metadata_allowed(title): continue
         license_code=item.get("license","").lower()
         version=item.get("license_version") or "4.0"
         license_name={"cc0":"CC0","pdm":"Public domain","by":f"CC BY {version}","by-sa":f"CC BY-SA {version}"}.get(license_code,"")
@@ -256,7 +274,7 @@ def monoroll_candidates(school):
             _MONOROLL_CACHE=[]
     institution=("大学","学院","高校","university","college","institute")
     campus=("校园","校门","操场","教学楼","图书馆","宿舍","校区","campus","building","library","dormitory","gate","hall")
-    return [x for x in _MONOROLL_CACHE if any(w in x["title"].lower() for w in campus) and
+    return [x for x in _MONOROLL_CACHE if image_metadata_allowed(x["title"]) and
             any(w in x["title"].lower() for w in institution) and
             (school["name"].lower() in x["title"].lower() or any(w in x["title"].lower() for w in campus))][:10]
 
@@ -267,7 +285,7 @@ def quality_score(item):
     ratio=width/max(1,height)
     aspect=15 if 1.45 <= ratio <= 2.0 else (8 if 1.2 <= ratio <= 2.2 else 0)
     source=10 if item.get("sourceType")=="wikimedia-commons" else (8 if item.get("sourceType")=="openverse" else 5)
-    penalty=(15 if PROMO.search(item.get("title","")) else 0) + (22 if re.search(r"人像|合影|集体照|毕业照|军训|活动现场|人群|crowd|portrait|group photo|graduation|event|people", item.get("title",""), re.I) else 0)
+    penalty=(15 if PROMO.search(item.get("title","")) else 0) + (22 if PERSON_OR_EVENT.search(item.get("title","")) else 0)
     scenic_bonus=12 if re.search(r"风景|景观|全景|建筑|教学楼|图书馆|校门|广场|庭院|湖|林荫道|landscape|scenic|architecture|building|library|gate|courtyard|garden|panorama|quad", item.get("title",""), re.I) else 0
     return max(0,min(100,int(resolution+aspect+source+scenic_bonus-penalty)))
 
