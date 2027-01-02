@@ -29,8 +29,36 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
-          pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
-          pip install transformers==4.49.0 requests beautifulsoup4 pillow opencv-python-headless pytesseract
+          python -m pip install --upgrade pip
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install transformers==4.49.0 sentencepiece==0.2.0 requests beautifulsoup4 pillow opencv-python-headless pytesseract
+      - name: Preflight SigLIP tokenizer, weights and inference
+        run: |
+          python - <<'PY'
+          import sentencepiece
+          import torch
+          from PIL import Image
+          from transformers import AutoModel, AutoProcessor
+
+          model_id = "google/siglip-base-patch16-224"
+          labels = [
+              "a real university campus with academic buildings and trees",
+              "a non-campus scene unrelated to a university",
+          ]
+          processor = AutoProcessor.from_pretrained(model_id)
+          model = AutoModel.from_pretrained(model_id)
+          model.eval()
+          inputs = processor(
+              text=labels,
+              images=Image.new("RGB", (224, 224), color=(96, 128, 96)),
+              padding="max_length",
+              return_tensors="pt",
+          )
+          with torch.inference_mode():
+              outputs = model(**inputs)
+          assert outputs.logits_per_image.shape == (1, len(labels)), outputs.logits_per_image.shape
+          print("SigLIP preflight passed:", model_id, "logits shape", tuple(outputs.logits_per_image.shape))
+          PY
       - name: Download last published data for scheduled full collection
         if: github.event_name == 'schedule'
         env:
@@ -66,8 +94,16 @@ jobs:
           assert diagnostics['schoolsFailed'] == 0
           assert len({x['id'] for x in index['universities']}) == len(index['universities'])
           assert all(1 <= len(x['images']) <= 10 for x in index['universities'])
+          vision=diagnostics.get('visionModel', {})
+          assert vision.get('enabled') is True, vision
+          assert vision.get('model') == 'google/siglip-base-patch16-224', vision
+          decisions=vision.get('decisions', {})
+          assert decisions.get('error', 0) == 0, decisions
+          audit=diagnostics.get('visionAudit', [])
+          assert all(item.get('verdict') in {'pass','reject','review'} for item in audit), audit
           print('Sample validation passed:', len(expected), 'schools;', index['universityCount'], 'with qualified images')
           print('Per-school qualified images:', {x['name']:x['qualifiedCount'] for x in diagnostics['schools']})
+          print('Vision audit decisions:', decisions, 'records:', len(audit))
           PY
       - name: Validate full collection
         if: github.event_name == 'schedule'
@@ -84,8 +120,13 @@ jobs:
           assert diagnostics['schoolsCompleted'] == 112
           assert diagnostics['schoolsFailed'] == 0
           assert len({x['id'] for x in diagnostics['schools']}) == 112
+          vision=diagnostics.get('visionModel', {})
+          assert vision.get('enabled') is True, vision
+          assert vision.get('model') == 'google/siglip-base-patch16-224', vision
+          assert vision.get('decisions', {}).get('error', 0) == 0, vision
           no_images=[x['name'] for x in diagnostics['schools'] if x['status']=='no-qualified-public-image']
           print('Index validation passed:', d['universityCount'], 'published schools; scanned 112; no licensed image:', len(no_images))
+          print('Vision audit decisions:', vision.get('decisions', {}))
           PY
       - uses: actions/upload-artifact@v4
         with:
