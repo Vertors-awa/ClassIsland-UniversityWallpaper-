@@ -12,7 +12,7 @@ from io import BytesIO
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
-BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot", re.I)
+BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot|拼图|collage|montage", re.I)
 PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广告|招生简章|宣传片|promotion|promotional|admission", re.I)
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|campus|university|college|building|library", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
@@ -327,7 +327,7 @@ def main():
                 selected[retained["id"]]=retained
         new_selected={}
         fresh_candidates=[x for x in candidates if x.get("redistributable") and x.get("url") not in old_urls]
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=8) as pool:
             futures=[pool.submit(inspect_download,c,s,images) for c in fresh_candidates]
             for f in as_completed(futures):
                 item=f.result()
