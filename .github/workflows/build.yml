@@ -54,7 +54,8 @@ jobs:
           Get-ChildItem -Path $onnxNative.DirectoryName -File | Copy-Item -Destination $nativeStage -Force
           Copy-Item .\manifest.yml (Join-Path $stage "manifest.yml") -Force
           Copy-Item .\README.md (Join-Path $stage "README.md") -Force
-          New-Item -ItemType Directory -Force -Path (Join-Path $stage "Data") | Out-Null
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "Data\Models") | Out-Null
+          Copy-Item .\Data\Models\u2netp.onnx (Join-Path $stage "Data\Models\u2netp.onnx") -Force
           Copy-Item .\Data\universities.json (Join-Path $stage "Data\universities.json") -Force
           Copy-Item .\Data\provincial-admissions.json (Join-Path $stage "Data\provincial-admissions.json") -Force
           Copy-Item .\Data\key-universities.json (Join-Path $stage "Data\key-universities.json") -Force
@@ -68,11 +69,18 @@ jobs:
           $zip = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
           try {
             $names = @($zip.Entries | ForEach-Object FullName)
-            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "Microsoft.ML.OnnxRuntime.dll", "System.Numerics.Tensors.dll", "runtimes/win-x64/native/onnxruntime.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json")
+            $required = @("manifest.yml", "ClassIsland.UniversityWallpaper.dll", "ClassIsland.UniversityWallpaper.deps.json", "Microsoft.ML.OnnxRuntime.dll", "System.Numerics.Tensors.dll", "runtimes/win-x64/native/onnxruntime.dll", "README.md", "Data/universities.json", "Data/provincial-admissions.json", "Data/key-universities.json", "Data/remote-config.json", "Data/Models/u2netp.onnx")
             foreach ($entry in $required) {
               if ($names -notcontains $entry) { throw "$entry missing from cipx." }
             }
-              $allowed = @($required) + @("Data/", "runtimes/", "runtimes/win-x64/", "runtimes/win-x64/native/")
+            $modelEntry = $zip.GetEntry("Data/Models/u2netp.onnx")
+            if ($modelEntry.Length -ne 4574861) { throw "Bundled U2NetP model size mismatch: $($modelEntry.Length)." }
+            $modelStream = $modelEntry.Open()
+            try {
+              $modelHash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData($modelStream)).ToLowerInvariant()
+              if ($modelHash -ne "309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8") { throw "Bundled U2NetP model SHA-256 mismatch: $modelHash." }
+            } finally { $modelStream.Dispose() }
+              $allowed = @($required) + @("Data/", "Data/Models/", "runtimes/", "runtimes/win-x64/", "runtimes/win-x64/native/")
             $unexpected = @($names | Where-Object { $_ -notin $allowed -and $_ -notlike "runtimes/win-x64/native/*" })
             if ($unexpected.Count -gt 0) { throw "Unexpected dependency or runtime files in lean package: $($unexpected -join ', ')" }
             Write-Host "Verified lean cipx: $($package.Length) bytes"

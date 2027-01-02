@@ -20,6 +20,7 @@
     <Content Include="Data\provincial-admissions.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <Content Include="Data\key-universities.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <Content Include="Data\remote-config.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <Content Include="Data\Models\u2netp.onnx" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <None Update="README.md" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
   </ItemGroup>
 </Project>

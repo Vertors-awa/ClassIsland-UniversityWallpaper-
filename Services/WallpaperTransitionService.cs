@@ -54,6 +54,7 @@ public sealed class WallpaperTransitionService
         Directory.CreateDirectory(_frameFolder);
         Directory.CreateDirectory(_profileFolder);
         LoadModelState();
+        TryDeployBundledModel();
     }
 
     public Task<bool> ApplyCampusAsync(WallpaperController wallpaper, string targetPath) =>
@@ -100,6 +101,7 @@ public sealed class WallpaperTransitionService
             BitmapSource target = LoadBitmap(targetPath);
             BitmapSource? foreground = null;
             BitmapSource? blurred = null;
+            TransitionTextLayers? textLayers = null;
             var useLayered = false;
 
             try
@@ -115,6 +117,15 @@ public sealed class WallpaperTransitionService
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "主体分割不可用；本次切换退回普通平滑淡化。");
+            }
+
+            try
+            {
+                textLayers = CreateTextLayers(reverse ? currentPath : targetPath);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "无法创建独立标题/介绍动画层；保留原壁纸文字并继续普通过渡。");
             }
 
             for (var i = 0; i < FrameCount; i++)
@@ -133,7 +144,12 @@ public sealed class WallpaperTransitionService
                         var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
                         foregroundOpacity = foregroundProgress;
                         var foregroundScale = 1.035 - 0.035 * foregroundProgress;
-                        frame = Compose(current, blurred, foreground, backgroundProgress, foregroundOpacity, foregroundScale);
+                        var panelOpacity = foregroundProgress;
+                        var titleOpacity = Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
+                        var descriptionOpacity = Ease(Math.Clamp((t - 0.90) / 0.10, 0, 1));
+                        frame = Compose(current, blurred, foreground, backgroundProgress, foregroundOpacity, foregroundScale,
+                            textLayers?.Panel, textLayers?.Title, textLayers?.Description,
+                            panelOpacity, titleOpacity, descriptionOpacity);
                     }
                     else
                     {
@@ -141,7 +157,12 @@ public sealed class WallpaperTransitionService
                         var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
                         foregroundOpacity = 1 - foregroundProgress;
                         var foregroundScale = 1.0 + 0.035 * foregroundProgress;
-                        frame = Compose(blurred, target, foreground, backgroundProgress, foregroundOpacity, foregroundScale);
+                        var titleOpacity = 1 - Ease(Math.Clamp((t - phase) / 0.14, 0, 1));
+                        var descriptionOpacity = 1 - Ease(Math.Clamp((t - (phase + 0.12)) / 0.14, 0, 1));
+                        var panelOpacity = Math.Max(titleOpacity, descriptionOpacity);
+                        frame = Compose(blurred, target, foreground, backgroundProgress, foregroundOpacity, foregroundScale,
+                            textLayers?.Panel, textLayers?.Title, textLayers?.Description,
+                            panelOpacity, titleOpacity, descriptionOpacity);
                     }
                 }
                 else
@@ -353,9 +374,8 @@ public sealed class WallpaperTransitionService
 
     private static void ApplyDescriptionOverlayMask(float[] mask, string wallpaperPath)
     {
-        // Description and attribution are baked into the wallpaper. Keep their full panel
-        // in the foreground matte so the text never appears blurred, doubled or detached
-        // from its matching campus image during the staged transition.
+        // The original wallpaper contains baked text. Exclude that panel from the subject
+        // matte so the independent panel/title/description layers can animate in sequence.
         try
         {
             var metadataPath = Path.ChangeExtension(wallpaperPath, ".source.json");
@@ -376,13 +396,13 @@ public sealed class WallpaperTransitionService
             {
                 for (var y = Math.Max(0, top); y < Math.Min(320, bottom); y++)
                 for (var x = Math.Max(0, left); x < Math.Min(320, right); x++)
-                    mask[y * 320 + x] = 1;
+                    mask[y * 320 + x] = 0;
             }
 
-            // The image credit/license footer is also part of the same visual resource.
+            // The image credit/license footer is rendered as an independent text layer.
             for (var y = 307; y < 320; y++)
             for (var x = 0; x < 320; x++)
-                mask[y * 320 + x] = 1;
+                mask[y * 320 + x] = 0;
         }
         catch
         {
@@ -489,6 +509,43 @@ public sealed class WallpaperTransitionService
         finally { _modelUpdateGate.Release(); }
     }
 
+    private void TryDeployBundledModel()
+    {
+        try
+        {
+            var pluginDirectory = Path.GetDirectoryName(typeof(WallpaperTransitionService).Assembly.Location) ?? AppContext.BaseDirectory;
+            var bundledPath = Path.Combine(pluginDirectory, "Data", "Models", "u2netp.onnx");
+            if (!File.Exists(bundledPath)) return;
+
+            var info = new FileInfo(bundledPath);
+            if (info.Length <= 0 || info.Length > ModelMaxBytes) return;
+            var bundledHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(bundledPath))).ToLowerInvariant();
+            if (!bundledHash.Equals(LegacyModelSha256, StringComparison.OrdinalIgnoreCase)) return;
+
+            if (IsVerifiedLocalModel()) return;
+            ValidateOnnxModel(bundledPath);
+
+            var temporary = _modelPath + ".bundled";
+            File.Copy(bundledPath, temporary, true);
+            File.Move(temporary, _modelPath, true);
+            _activeModelSha256 = bundledHash;
+            var state = JsonSerializer.Serialize(new
+            {
+                Version = "u2netp-bundled-309c8469",
+                Sha256 = bundledHash,
+                SizeBytes = info.Length,
+                SourceRevision = "bundled-in-cipx",
+                UpdatedAtUtc = DateTime.UtcNow
+            }, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(_modelStatePath, state);
+            _logger.LogInformation("已从插件包本地部署并验证 U²-NetP 模型：{Bytes} bytes，SHA-256 {Sha256}", info.Length, bundledHash);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "从插件包部署 U²-NetP 模型失败；仍保留现有模型和远程更新路径。");
+        }
+    }
+
     private void LoadModelState()
     {
         try
@@ -561,7 +618,118 @@ public sealed class WallpaperTransitionService
         return Resize(Resize(source, smallWidth, smallHeight), source.PixelWidth, source.PixelHeight);
     }
 
-    private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground, double backgroundProgress, double foregroundOpacity, double foregroundScale = 1.0)
+    private static TransitionTextLayers? CreateTextLayers(string wallpaperPath)
+    {
+        var metadataPath = Path.ChangeExtension(wallpaperPath, ".source.json");
+        if (!File.Exists(metadataPath)) return null;
+        using var document = JsonDocument.Parse(File.ReadAllText(metadataPath));
+        var root = document.RootElement;
+        string Read(string name) => root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? "" : "";
+        if (!root.TryGetProperty("Layout", out var layoutValue) || !layoutValue.TryGetInt32(out var layout))
+            return null;
+
+        var schoolName = Read("Name");
+        var location = Read("Location");
+        var description = Read("Description");
+        var officialSummary = Read("OfficialSummary");
+        var projects = Read("Projects");
+        var homepage = Read("OfficialHomepage");
+        var imageTitle = Read("Title");
+        var artist = Read("Artist");
+        var license = Read("License");
+        var sourcePage = Read("SourcePage");
+        if (string.IsNullOrWhiteSpace(schoolName)) return null;
+
+        var sections = new List<string>();
+        if (!string.IsNullOrWhiteSpace(description)) sections.Add("学校概况\n" + description.Trim());
+        if (!string.IsNullOrWhiteSpace(officialSummary)) sections.Add("办学与发展\n" + officialSummary.Trim());
+        if (!string.IsNullOrWhiteSpace(projects)) sections.Add("高校类别\n" + projects.Replace(",", " · "));
+        if (!string.IsNullOrWhiteSpace(location)) sections.Add("所在地\n" + location.Trim());
+        if (!string.IsNullOrWhiteSpace(homepage)) sections.Add("官方资料\n" + homepage);
+        var introduction = string.Join("\n\n", sections);
+        if (introduction.Length > 420) introduction = introduction[..420].TrimEnd() + "…";
+        var credit = $"图片：{imageTitle}  ·  作者：{artist}  ·  许可：{license}  ·  来源：{sourcePage}";
+
+        const int width = 1920, height = 1080;
+        var panel = RenderLayer(dc =>
+        {
+            var brush = new SolidColorBrush(Color.FromArgb(248, 8, 15, 28));
+            var rect = layout switch
+            {
+                0 => new Rect(72, 660, 1120, 340),
+                1 => new Rect(1330, 0, 590, height),
+                2 => new Rect(0, 760, width, 320),
+                3 => new Rect(1180, 0, 740, height),
+                _ => Rect.Empty
+            };
+            if (!rect.IsEmpty) dc.DrawRectangle(brush, null, rect);
+        });
+        var title = RenderLayer(dc =>
+        {
+            switch (layout)
+            {
+                case 0: DrawOverlayText(dc, schoolName, 58, new Rect(112, 710, 1020, 100), true); break;
+                case 1: DrawOverlayText(dc, schoolName, 52, new Rect(1380, 170, 480, 220), true); break;
+                case 2: DrawOverlayText(dc, schoolName, 52, new Rect(76, 800, 800, 85), true); break;
+                case 3: DrawOverlayText(dc, schoolName, 52, new Rect(1250, 190, 600, 190), true); break;
+            }
+        });
+        var details = RenderLayer(dc =>
+        {
+            switch (layout)
+            {
+                case 0:
+                    DrawOverlayText(dc, location, 29, new Rect(116, 820, 1000, 55), false);
+                    DrawOverlayText(dc, introduction, 21, new Rect(116, 885, 1000, 70), false);
+                    break;
+                case 1:
+                    DrawOverlayText(dc, location, 27, new Rect(1380, 420, 470, 100), false);
+                    DrawOverlayText(dc, introduction, 18, new Rect(1380, 540, 470, 250), false);
+                    break;
+                case 2:
+                    DrawOverlayText(dc, location, 26, new Rect(80, 895, 700, 50), false);
+                    DrawOverlayText(dc, introduction, 19, new Rect(850, 810, 980, 130), false);
+                    break;
+                case 3:
+                    DrawOverlayText(dc, location, 27, new Rect(1250, 420, 600, 65), false);
+                    DrawOverlayText(dc, introduction, 18, new Rect(1250, 520, 600, 260), false);
+                    break;
+            }
+            DrawOverlayText(dc, credit, 12, new Rect(35, 1038, 1850, 28), false);
+        });
+        return new TransitionTextLayers(panel, title, details);
+    }
+
+    private static BitmapSource RenderLayer(Action<DrawingContext> draw)
+    {
+        const int width = 1920, height = 1080;
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen()) draw(dc);
+        var result = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        result.Render(visual);
+        result.Freeze();
+        return result;
+    }
+
+    private static void DrawOverlayText(DrawingContext dc, string text, double size, Rect bounds, bool bold)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var formatted = new FormattedText(text, System.Globalization.CultureInfo.GetCultureInfo("zh-CN"),
+            FlowDirection.LeftToRight, new Typeface(new FontFamily("Microsoft YaHei"), FontStyles.Normal,
+                bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal), size, Brushes.White, 1.0);
+        formatted.MaxTextWidth = bounds.Width;
+        formatted.MaxTextHeight = bounds.Height;
+        formatted.Trimming = TextTrimming.CharacterEllipsis;
+        dc.DrawText(formatted, new Point(bounds.X, bounds.Y));
+    }
+
+    private sealed record TransitionTextLayers(BitmapSource Panel, BitmapSource Title, BitmapSource Description);
+
+        private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground,
+        double backgroundProgress, double foregroundOpacity, double foregroundScale = 1.0,
+        BitmapSource? textPanel = null, BitmapSource? titleLayer = null, BitmapSource? descriptionLayer = null,
+        double panelOpacity = 0, double titleOpacity = 0, double descriptionOpacity = 0)
     {
         const int width = 1920, height = 1080;
         var visual = new DrawingVisual();
@@ -579,6 +747,24 @@ public sealed class WallpaperTransitionService
                 var scaledHeight = height * foregroundScale;
                 var foregroundRect = new Rect((width - scaledWidth) / 2, (height - scaledHeight) / 2, scaledWidth, scaledHeight);
                 dc.DrawImage(foreground, foregroundRect);
+                dc.Pop();
+            }
+            if (textPanel is not null && panelOpacity > 0)
+            {
+                dc.PushOpacity(panelOpacity);
+                dc.DrawImage(textPanel, rect);
+                dc.Pop();
+            }
+            if (titleLayer is not null && titleOpacity > 0)
+            {
+                dc.PushOpacity(titleOpacity);
+                dc.DrawImage(titleLayer, rect);
+                dc.Pop();
+            }
+            if (descriptionLayer is not null && descriptionOpacity > 0)
+            {
+                dc.PushOpacity(descriptionOpacity);
+                dc.DrawImage(descriptionLayer, rect);
                 dc.Pop();
             }
         }

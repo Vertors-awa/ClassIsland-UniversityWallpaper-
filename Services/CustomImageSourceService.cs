@@ -52,7 +52,7 @@ public sealed class CustomImageSourceService
         var sources = remoteSources.Concat(localSources).ToList();
         var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
         var results = new ConcurrentBag<(int Index, SourceImage Image)>();
-        using var concurrency = new SemaphoreSlim(4, 4);
+        using var concurrency = new SemaphoreSlim(32, 32);
 
         if (sources.Count == 0)
             AddDiagnostic($"高校“{schoolName}”：没有启用远程或本地自定义图片来源。");

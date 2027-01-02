@@ -87,6 +87,7 @@ public sealed class CampusContentService
         LastOpenverseDiagnostic = "Openverse 尚未检查。";
         LastCommonsDiagnostic = "Wikimedia Commons 尚未检查。";
         LastOfficialSourceDiagnostic = "高校官网/省级招考平台图片来源尚未检查。";
+
         try
         {
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
@@ -97,23 +98,110 @@ public sealed class CampusContentService
                 return null;
             }
 
+            // Scan every school, including schools used in previous rounds. History only
+            // affects ordering; it must never shorten this round's catalog traversal.
             var history = LoadHistory();
-            var candidates = schools.Where(x => !history.Contains(x.Id)).ToList();
-            if (candidates.Count == 0) { history.Clear(); candidates = schools; }
-            candidates = candidates.OrderBy(x => (x.Projects ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(p => p.Equals("985", StringComparison.OrdinalIgnoreCase)) ? 0 : (x.Projects ?? string.Empty).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Any(p => p.Equals("211", StringComparison.OrdinalIgnoreCase)) ? 1 : 2).ThenBy(_ => _random.Next()).ToList();
+            var orderedSchools = schools
+                .OrderBy(school => history.Contains(school.Id) ? 1 : 0)
+                .ThenBy(school => (school.Projects ?? string.Empty).Contains("985", StringComparison.OrdinalIgnoreCase) ? 0 :
+                    (school.Projects ?? string.Empty).Contains("211", StringComparison.OrdinalIgnoreCase) ? 1 : 2)
+                .ThenBy(_ => _random.Next())
+                .ToList();
 
-            foreach (var school in candidates)
+            var discovered = new List<(University School, LicensedImage Image, string ImagePath, int Score)>();
+            foreach (var school in orderedSchools)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 report.UniversitiesTried++;
                 var rejectedImageUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                LicensedImage? image = null;
-                string? imagePath = null;
-                while (true)
+                List<LicensedImage> images;
+                try
                 {
-                    image = await FindLicensedImageAsync(school, cancellationToken, rejectedImageUrls);
-                    if (image is null) break;
+                    images = await FindLicensedImagesAsync(school, cancellationToken, rejectedImageUrls);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    report.SourceDiagnostics.Add($"高校“{school.Name}”来源扫描失败，继续遍历后续高校：{DescribeException(ex)}");
+                    continue;
+                }
+                report.SourceDiagnostics.Add($"高校“{school.Name}”：来源检索完成，获得 {images.Count} 张候选。");
+                foreach (var image in images)
+                {
                     report.ImagesFound++;
+                    try
+                    {
+                        var imagePath = await CacheImageAsync(image, cancellationToken);
+                        discovered.Add((school, image, imagePath, ScoreImageCandidate(school, image, imagePath)));
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                    catch (Exception ex)
+                    {
+                        report.ImageDownloadFailures++;
+                        report.SourceDiagnostics.Add($"图片下载/解码失败（{school.Name} / {image.Title}）：{DescribeException(ex)}");
+                        rejectedImageUrls.Add(image.DownloadUrl);
+                    }
+                }
+            }
+
+            report.SourceDiagnostics.Add($"高校目录遍历完成：{report.UniversitiesTried}/{report.UniversityCount} 所；收集 {discovered.Count} 张通过下载和图像解码校验的候选。");
+            report.SourceDiagnostics.Add($"图片候选并发上限：32；本轮预取成功 {Volatile.Read(ref LastPrefetchedImageCount)} 张。");
+            report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(24));
+            lock (LastSourceDiagnosticsLock) report.SourceDiagnostics.AddRange(LastCustomImageDiagnostics.TakeLast(24));
+            if (!string.Equals(LastOfficialSourceDiagnostic, "高校官网/省级招考平台图片来源尚未检查。", StringComparison.Ordinal))
+                report.SourceDiagnostics.Add(LastOfficialSourceDiagnostic);
+            if (!string.IsNullOrWhiteSpace(LastMonoRollDiagnostic)) report.SourceDiagnostics.Add(LastMonoRollDiagnostic);
+            if (_customSources.Settings.Data.EnableInternationalSources)
+            {
+                if (!string.Equals(LastOpenverseDiagnostic, "Openverse 尚未检查。", StringComparison.Ordinal))
+                    report.SourceDiagnostics.Add(LastOpenverseDiagnostic);
+                if (!string.Equals(LastCommonsDiagnostic, "Wikimedia Commons 尚未检查。", StringComparison.Ordinal))
+                    report.SourceDiagnostics.Add(LastCommonsDiagnostic);
+            }
+
+            if (discovered.Count == 0)
+            {
+                report.FailureReason = $"已完整遍历 {report.UniversitiesTried}/{report.UniversityCount} 所高校及其启用来源，但没有图片通过相关性、许可、安全、下载和解码校验。旧壁纸保持不变。";
+                return null;
+            }
+
+            // Selection happens only after the complete catalog scan. Try candidates in
+            // descending relevance/quality order; a failed composition falls through to
+            // the next fully downloaded candidate without publishing a partial resource.
+            foreach (var selected in discovered.OrderByDescending(item => item.Score))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var school = selected.School;
+                var image = selected.Image;
+                var resourceId = Guid.NewGuid().ToString("N");
+                var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}-{resourceId[..8]}.jpg");
+                var pendingImage = Path.Combine(_cacheFolder, $"campus-{resourceId}.pending");
+                var metadataPath = Path.ChangeExtension(output, ".source.json");
+                var pendingMetadata = metadataPath + ".tmp";
+                try
+                {
+                    ComposeWallpaper(selected.ImagePath, pendingImage, school, image);
+                    var metadata = JsonSerializer.Serialize(new
+                    {
+                        ResourceId = resourceId,
+                        SchoolId = school.Id,
+                        Layout = GetLayout(school.Id),
+                        school.Name, school.Location, school.Description, school.Source, school.Projects,
+                        school.OfficialHomepage, school.OfficialPages, school.OfficialSummary, school.AdmissionsSourcePage,
+                        school.DescriptionSource, school.DescriptionRetrievedAtUtc,
+                        image.Title, image.SourcePage, image.License, image.LicenseUrl,
+                        image.Artist, image.Credit, image.AttributionRequired,
+                        SelectionScore = selected.Score,
+                        CatalogUniversitiesScanned = report.UniversitiesTried,
+                        RetrievedAtUtc = DateTime.UtcNow
+                    }, new JsonSerializerOptions { WriteIndented = true });
+                    await File.WriteAllTextAsync(pendingMetadata, metadata, cancellationToken);
+                    File.Move(pendingMetadata, metadataPath, true);
+                    File.Move(pendingImage, output);
+                    ActivateResource(resourceId, output, metadataPath);
+                    history.Add(school.Id);
+                    try { SaveHistory(history); } catch { /* History is advisory after resource commit. */ }
+
                     report.UniversityName = school.Name;
                     report.UniversityLocation = school.Location;
                     report.UniversityDescription = school.Description;
@@ -126,64 +214,18 @@ public sealed class CampusContentService
                         image.AttributionRequired.Equals("true", StringComparison.OrdinalIgnoreCase) ||
                         image.AttributionRequired.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
                         image.AttributionRequired.Equals("required", StringComparison.OrdinalIgnoreCase);
-
-                    try
-                    {
-                        imagePath = await CacheImageAsync(image, cancellationToken);
-                        break;
-                    }
-                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                    catch (Exception ex)
-                    {
-                        report.ImageDownloadFailures++;
-                        report.SourceDiagnostics.Add($"图片下载失败（{image.Title}）：{DescribeException(ex)}；继续尝试该校其他图片来源。");
-                        rejectedImageUrls.Add(image.DownloadUrl);
-                    }
-                }
-                if (image is null || imagePath is null) continue;
-                var resourceId = Guid.NewGuid().ToString("N");
-                var output = Path.Combine(_wallpapersFolder, $"campus-{DateTime.UtcNow:yyyyMMdd-HHmmss}-{SafeName(school.Id)}-{resourceId[..8]}.jpg");
-                var pendingImage = Path.Combine(_cacheFolder, $"campus-{resourceId}.pending");
-                var metadataPath = Path.ChangeExtension(output, ".source.json");
-                var pendingMetadata = metadataPath + ".tmp";
-                try
-                {
-                    ComposeWallpaper(imagePath, pendingImage, school, image);
-                    var metadata = JsonSerializer.Serialize(new
-                    {
-                        ResourceId = resourceId,
-                        SchoolId = school.Id,
-                        Layout = GetLayout(school.Id),
-                        school.Name, school.Location, school.Description, school.Source, school.Projects,
-                        school.OfficialHomepage, school.OfficialPages, school.OfficialSummary, school.AdmissionsSourcePage,
-                        image.Title, image.SourcePage, image.License, image.LicenseUrl,
-                        image.Artist, image.Credit, image.AttributionRequired,
-                        RetrievedAtUtc = DateTime.UtcNow
-                    }, new JsonSerializerOptions { WriteIndented = true });
-                    await File.WriteAllTextAsync(pendingMetadata, metadata, cancellationToken);
-                    // Publish both files first. The active pointer is the commit point:
-                    // until it is atomically replaced, readers continue using the prior resource.
-                    File.Move(pendingMetadata, metadataPath, true);
-                    File.Move(pendingImage, output);
-                    ActivateResource(resourceId, output, metadataPath);
-                    history.Add(school.Id);
-                    try { SaveHistory(history); }
-                    catch { /* History is advisory; it must not invalidate a committed resource. */ }
-                    report.SourceDiagnostics.Add($"本轮并发下载并通过图像解码校验的候选图片：{Volatile.Read(ref LastPrefetchedImageCount)} 张；下载并发上限 4。");
-                    report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
-                    lock (LastSourceDiagnosticsLock) report.SourceDiagnostics.AddRange(LastCustomImageDiagnostics.TakeLast(12));
                     report.Succeeded = true;
                     report.MetadataSaved = File.Exists(metadataPath);
                     report.WallpaperPath = output;
                     report.CompletedAtUtc = DateTime.UtcNow;
+                    report.SourceDiagnostics.Add($"已完成全目录扫描并评分；最终选择“{school.Name} / {image.Title}”（评分 {selected.Score}）。");
                     return output;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                 catch (Exception ex)
                 {
                     report.ImageProcessingFailures++;
-                    report.SourceDiagnostics.Add($"图片处理/资源提交失败（{school.Name}）：{DescribeException(ex)}；旧活动资源保持不变。");
-                    continue;
+                    report.SourceDiagnostics.Add($"图片处理/资源提交失败（{school.Name} / {image.Title}）：{DescribeException(ex)}；继续尝试下一候选，旧活动资源保持不变。");
                 }
                 finally
                 {
@@ -192,19 +234,7 @@ public sealed class CampusContentService
                 }
             }
 
-            report.SourceDiagnostics.AddRange(_customSources.LastDiagnostics.TakeLast(12));
-            lock (LastSourceDiagnosticsLock) report.SourceDiagnostics.AddRange(LastCustomImageDiagnostics.TakeLast(12));
-            if (!string.Equals(LastOfficialSourceDiagnostic, "高校官网/省级招考平台图片来源尚未检查。", StringComparison.Ordinal)) report.SourceDiagnostics.Add(LastOfficialSourceDiagnostic);
-            if (!string.IsNullOrWhiteSpace(LastMonoRollDiagnostic))
-                report.SourceDiagnostics.Add(LastMonoRollDiagnostic);
-            if (_customSources.Settings.Data.EnableInternationalSources &&
-                !string.Equals(LastOpenverseDiagnostic, "Openverse 尚未检查。", StringComparison.Ordinal))
-                report.SourceDiagnostics.Add(LastOpenverseDiagnostic);
-            if (_customSources.Settings.Data.EnableInternationalSources &&
-                !string.Equals(LastCommonsDiagnostic, "Wikimedia Commons 尚未检查。", StringComparison.Ordinal))
-                report.SourceDiagnostics.Add(LastCommonsDiagnostic);
-            report.FailureReason = $"已检查全部 {report.UniversitiesTried}/{report.UniversityCount} 所高校；发现 {report.ImagesFound} 个通过许可/标题初筛的图片候选，图片下载失败 {report.ImageDownloadFailures} 次，图片处理失败 {report.ImageProcessingFailures} 次。" +
-                (report.SourceDiagnostics.Count == 0 ? "没有来源诊断记录。" : "详细来源诊断：" + string.Join(" | ", report.SourceDiagnostics.TakeLast(8)));
+            report.FailureReason = $"已完整遍历 {report.UniversitiesTried}/{report.UniversityCount} 所高校并筛选 {discovered.Count} 张候选，但所有候选均未能成功合成/提交壁纸；旧壁纸保持不变。";
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -218,7 +248,7 @@ public sealed class CampusContentService
         return null;
     }
 
-    private void ActivateResource(string resourceId, string imagePath, string metadataPath)
+        private void ActivateResource(string resourceId, string imagePath, string metadataPath)
     {
         string? previousFileName = null;
         if (File.Exists(_activeManifestFile))
@@ -337,15 +367,130 @@ public sealed class CampusContentService
         var remoteSchools = _remoteConfiguration.Current.Universities.Select(item => new University(
             item.Id, item.Name, item.Location, item.Description, item.Source,
             item.OfficialHomepage, item.Projects, item.OfficialPages, item.OfficialSummary));
-        return merged.Concat(remoteSchools)
+        var combined = merged.Concat(remoteSchools)
             .Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Name))
             .GroupBy(x => System.Text.RegularExpressions.Regex.Replace(x.Name, @"[（(].*?[）)]", "").Trim(),
                 StringComparer.OrdinalIgnoreCase)
             .Select(MergeUniversityRecords)
             .ToList();
+        return await EnrichDescriptionsFromBaiduBaikeAsync(combined, ct);
     }
 
-    private static University MergeUniversityRecords(IEnumerable<University> source)
+    private async Task<List<University>> EnrichDescriptionsFromBaiduBaikeAsync(List<University> schools, CancellationToken ct)
+    {
+        var cachePath = Path.Combine(_cacheFolder, "baidu-baike-cache.json");
+        Dictionary<string, BaiduBaikeCacheEntry> cache;
+        try
+        {
+            cache = File.Exists(cachePath)
+                ? JsonSerializer.Deserialize<Dictionary<string, BaiduBaikeCacheEntry>>(await File.ReadAllTextAsync(cachePath, ct)) ?? new()
+                : new();
+        }
+        catch { cache = new(); }
+
+        var updates = new ConcurrentDictionary<string, BaiduBaikeCacheEntry>(StringComparer.OrdinalIgnoreCase);
+        await Parallel.ForEachAsync(schools,
+            new ParallelOptions { MaxDegreeOfParallelism = 32, CancellationToken = ct },
+            async (school, token) =>
+            {
+                if (cache.TryGetValue(school.Id, out var cached) &&
+                    DateTime.UtcNow - cached.RetrievedAtUtc < TimeSpan.FromDays(30) &&
+                    !string.IsNullOrWhiteSpace(cached.Summary))
+                {
+                    updates[school.Id] = cached;
+                    return;
+                }
+
+                var url = "https://baike.baidu.com/item/" + Uri.EscapeDataString(school.Name);
+                try
+                {
+                    var bytes = await SafeHttp.GetBytesAsync(url, 3_000_000, token,
+                        requireImage: false, accept: "text/html,application/xhtml+xml", timeout: TimeSpan.FromSeconds(12));
+                    var html = DecodeOfficialPage(bytes);
+                    var titleMatch = Regex.Match(html, @"<h1\b[^>]*>(?<title>.*?)</h1>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+                    var pageTitle = titleMatch.Success
+                        ? CleanBaikeText(titleMatch.Groups["title"].Value)
+                        : CleanBaikeText(Regex.Match(html, @"<title\b[^>]*>(?<title>.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline).Groups["title"].Value);
+                    if (string.IsNullOrWhiteSpace(pageTitle) ||
+                        !pageTitle.Contains(school.Name, StringComparison.OrdinalIgnoreCase))
+                        return;
+
+                    var summary = ExtractBaikeSummary(html);
+                    if (summary.Length < 25) return;
+                    if (summary.Length > 520) summary = summary[..520].TrimEnd() + "…";
+                    updates[school.Id] = new BaiduBaikeCacheEntry(summary, url, DateTime.UtcNow);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    lock (LastSourceDiagnosticsLock)
+                        LastCustomImageDiagnostics.Add($"百度百科“{school.Name}”资料获取失败，保留现有介绍：{DescribeException(ex)}");
+                }
+            });
+
+        foreach (var item in updates) cache[item.Key] = item.Value;
+        try { await File.WriteAllTextAsync(cachePath, JsonSerializer.Serialize(cache, new JsonSerializerOptions { WriteIndented = true }), ct); }
+        catch (Exception ex)
+        {
+            lock (LastSourceDiagnosticsLock) LastCustomImageDiagnostics.Add("百度百科缓存写入失败：" + DescribeException(ex));
+        }
+
+        return schools.Select(school =>
+        {
+            if (!updates.TryGetValue(school.Id, out var entry)) return school;
+            return school with
+            {
+                Description = entry.Summary,
+                DescriptionSource = entry.SourceUrl,
+                DescriptionRetrievedAtUtc = entry.RetrievedAtUtc
+            };
+        }).ToList();
+    }
+
+    private static string ExtractBaikeSummary(string html)
+    {
+        var opening = Regex.Match(html,
+            @"<div\b(?=[^>]*class\s*=\s*['""][^'""]*\blemma-summary\b[^'""]*['""])[^>]*>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        if (opening.Success)
+        {
+            var tail = html[opening.Index..];
+            var divTags = Regex.Matches(tail, @"</?div\b[^>]*>", RegexOptions.IgnoreCase);
+            var depth = 0;
+            foreach (Match tag in divTags)
+            {
+                if (tag.Value.StartsWith("</", StringComparison.Ordinal)) depth--;
+                else if (!tag.Value.EndsWith("/>", StringComparison.Ordinal)) depth++;
+                if (depth == 0)
+                    return CleanBaikeText(tail[..(tag.Index + tag.Length)]);
+            }
+        }
+
+        foreach (var pattern in new[]
+        {
+            @"<meta\b(?=[^>]*(?:name|property)\s*=\s*['""]description['""])[^>]*content\s*=\s*['""](?<text>[^'""]+)['""]",
+            @"<meta\b(?=[^>]*property\s*=\s*['""]og:description['""])[^>]*content\s*=\s*['""](?<text>[^'""]+)['""]"
+        })
+        {
+            var match = Regex.Match(html, pattern, RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            if (match.Success)
+            {
+                var value = CleanBaikeText(match.Groups["text"].Value);
+                if (value.Length >= 25) return value;
+            }
+        }
+        return "";
+    }
+
+    private static string CleanBaikeText(string html)
+    {
+        var value = System.Net.WebUtility.HtmlDecode(Regex.Replace(html, "<.*?>", " "));
+        value = Regex.Replace(value, @"\[\s*\d+\s*\]", " ");
+        value = Regex.Replace(value, @"\s+", " ").Trim();
+        return value;
+    }
+
+        private static University MergeUniversityRecords(IEnumerable<University> source)
     {
         var entries = source.ToList();
         var best = entries.OrderByDescending(item => !string.IsNullOrWhiteSpace(item.OfficialHomepage))
@@ -361,16 +506,19 @@ public sealed class CampusContentService
             OfficialPages = entries.SelectMany(item => item.OfficialPages ?? Array.Empty<string>())
                 .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
             OfficialSummary = entries.Select(item => item.OfficialSummary).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
-            AdmissionsSourcePage = entries.Select(item => item.AdmissionsSourcePage).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))
+            AdmissionsSourcePage = entries.Select(item => item.AdmissionsSourcePage).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            DescriptionSource = entries.Select(item => item.DescriptionSource).FirstOrDefault(value => !string.IsNullOrWhiteSpace(value)),
+            DescriptionRetrievedAtUtc = entries.Select(item => item.DescriptionRetrievedAtUtc).FirstOrDefault(value => value.HasValue)
         };
     }
 
-    private async Task<LicensedImage?> FindOpenverseImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
+    private async Task<List<LicensedImage>> FindOpenverseImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
+        var images = new List<LicensedImage>();
         if (DateTime.UtcNow < OpenverseUnavailableUntilUtc)
         {
             LastOpenverseDiagnostic = $"Openverse：此前网络请求失败，暂缓重试至 {OpenverseUnavailableUntilUtc.ToLocalTime():HH:mm}。";
-            return null;
+            return images;
         }
         try
         {
@@ -380,11 +528,10 @@ public sealed class CampusContentService
             var bytes = await SafeHttp.GetBytesAsync(endpoint, 5_000_000, ct, requireImage: false,
                 accept: "application/json", timeout: TimeSpan.FromSeconds(18));
             using var document = JsonDocument.Parse(bytes);
-            if (!document.RootElement.TryGetProperty("results", out var results) ||
-                results.ValueKind != JsonValueKind.Array)
+            if (!document.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
             {
                 LastOpenverseDiagnostic = "Openverse：API 响应缺少 results 数组。";
-                return null;
+                return images;
             }
 
             var rejected = 0;
@@ -394,27 +541,20 @@ public sealed class CampusContentService
                     value.ValueKind == JsonValueKind.String ? value.GetString() ?? "" : "";
                 int Number(string name) => item.TryGetProperty(name, out var value) &&
                     value.TryGetInt32(out var number) ? number : 0;
-
                 var title = Get("title");
                 var tags = item.TryGetProperty("tags", out var tagArray) && tagArray.ValueKind == JsonValueKind.Array
                     ? string.Join(" ", tagArray.EnumerateArray().Select(tag =>
                         tag.TryGetProperty("name", out var name) ? name.GetString() : null).Where(x => !string.IsNullOrWhiteSpace(x)))
                     : "";
-                var evidence = title + " " + tags;
-                if (!IsUniversityPhotoCandidate(evidence, schoolName, Array.Empty<string>()))
+                if (!IsUniversityPhotoCandidate(title + " " + tags, schoolName, Array.Empty<string>()) ||
+                    IsGraphicCandidate(title + " " + tags))
                 {
                     rejected++;
                     continue;
                 }
-
                 var width = Number("width");
                 var height = Number("height");
-                if (width < 320 || height < 180)
-                {
-                    rejected++;
-                    continue;
-                }
-
+                if (width < 320 || height < 180) { rejected++; continue; }
                 var licenseCode = Get("license").ToLowerInvariant();
                 var licenseVersion = Get("license_version");
                 var license = (licenseCode, licenseVersion) switch
@@ -435,13 +575,10 @@ public sealed class CampusContentService
                     rejected++;
                     continue;
                 }
-
-                LastOpenverseDiagnostic = $"Openverse：返回 {results.GetArrayLength()} 项，筛选拒绝 {rejected} 项，选中“{title}”（{width}×{height}，{license}）。";
-                return new LicensedImage(title, imageUrl, sourcePage, license, Get("license_url"),
-                    artist, Get("attribution"), license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ? "true" : "false");
+                images.Add(new LicensedImage(title, imageUrl, sourcePage, license, Get("license_url"),
+                    artist, Get("attribution"), license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ? "true" : "false"));
             }
-
-            LastOpenverseDiagnostic = $"Openverse：返回 {results.GetArrayLength()} 项，未找到同时满足高校相关性、横向构图、分辨率和许可要求的图片；拒绝 {rejected} 项。";
+            LastOpenverseDiagnostic = $"Openverse：返回 {results.GetArrayLength()} 项，拒绝 {rejected} 项，保留 {images.Count} 个高校校园照片候选。";
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
@@ -449,10 +586,77 @@ public sealed class CampusContentService
             OpenverseUnavailableUntilUtc = DateTime.UtcNow.AddHours(6);
             LastOpenverseDiagnostic = "Openverse 请求/解析失败，6 小时内不重复触发超时请求：" + DescribeException(ex);
         }
-        return null;
+        return images;
     }
 
-    private async Task<List<LicensedImage>> FindOfficialSiteImagesAsync(University school, CancellationToken ct, ISet<string>? excludedUrls)
+    private async Task<List<LicensedImage>> FindCommonsImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
+    {
+        var images = new List<LicensedImage>();
+        if (DateTime.UtcNow < CommonsUnavailableUntilUtc)
+        {
+            LastCommonsDiagnostic = $"Wikimedia Commons：此前网络请求失败，暂缓重试至 {CommonsUnavailableUntilUtc.ToLocalTime():HH:mm}。";
+            return images;
+        }
+        try
+        {
+            var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
+            var url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" + search +
+                "&gsrnamespace=6&gsrlimit=20&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=2400&format=json";
+            var responseBody = await GetTextSafeAsync(url, 8_000_000, ct, "application/json");
+            using var doc = JsonDocument.Parse(responseBody);
+            if (!doc.RootElement.TryGetProperty("query", out var query) ||
+                !query.TryGetProperty("pages", out var pages))
+            {
+                LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”没有返回匹配图片。";
+                return images;
+            }
+            foreach (var page in pages.EnumerateObject())
+            {
+                if (!page.Value.TryGetProperty("imageinfo", out var infos) || infos.GetArrayLength() == 0) continue;
+                var info = infos[0];
+                if (info.TryGetProperty("width", out var imageWidth) && imageWidth.GetInt32() < 320) continue;
+                if (info.TryGetProperty("height", out var imageHeight) && imageHeight.GetInt32() < 180) continue;
+                if (!info.TryGetProperty("extmetadata", out var meta)) continue;
+                string Get(string key) => meta.TryGetProperty(key, out var value)
+                    ? StripHtml(value.TryGetProperty("value", out var inner) ? inner.GetString() ?? "" : "") : "";
+                var fileTitle = page.Value.GetProperty("title").GetString() ?? "";
+                if (IsGraphicCandidate(fileTitle) ||
+                    _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords.Any(keyword =>
+                        fileTitle.Contains(keyword, StringComparison.OrdinalIgnoreCase)) ||
+                    !IsUniversityPhotoCandidate(fileTitle, schoolName, Array.Empty<string>()))
+                    continue;
+                var license = Get("LicenseShortName");
+                var artist = Get("Artist");
+                var allowedLicense =
+                    license.StartsWith("CC BY 2.0", StringComparison.OrdinalIgnoreCase) ||
+                    license.StartsWith("CC BY 3.0", StringComparison.OrdinalIgnoreCase) ||
+                    license.StartsWith("CC BY 4.0", StringComparison.OrdinalIgnoreCase) ||
+                    license.StartsWith("CC BY-SA 2.0", StringComparison.OrdinalIgnoreCase) ||
+                    license.StartsWith("CC BY-SA 3.0", StringComparison.OrdinalIgnoreCase) ||
+                    license.StartsWith("CC BY-SA 4.0", StringComparison.OrdinalIgnoreCase) ||
+                    license.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) ||
+                    license.Contains("Public domain", StringComparison.OrdinalIgnoreCase) ||
+                    license.Contains("公有领域", StringComparison.OrdinalIgnoreCase);
+                if (!allowedLicense || (license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(artist)))
+                    continue;
+                var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() : info.GetProperty("url").GetString();
+                if (string.IsNullOrWhiteSpace(imageUrl) || excludedUrls?.Contains(imageUrl) == true) continue;
+                images.Add(new LicensedImage(fileTitle, imageUrl,
+                    info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
+                    license, Get("LicenseUrl"), artist, Get("Credit"), Get("AttributionRequired")));
+            }
+            LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”保留 {images.Count} 个通过许可和相关性筛选的候选。";
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            CommonsUnavailableUntilUtc = DateTime.UtcNow.AddHours(6);
+            LastCommonsDiagnostic = "Wikimedia Commons 请求/解析失败，6 小时内不重复触发超时请求：" + DescribeException(ex);
+        }
+        return images;
+    }
+
+        private async Task<List<LicensedImage>> FindOfficialSiteImagesAsync(University school, CancellationToken ct, ISet<string>? excludedUrls)
     {
         if (!_customSources.Settings.Data.EnablePersonalUseOfficialImages)
             return new List<LicensedImage>();
@@ -654,134 +858,115 @@ public sealed class CampusContentService
     private static readonly List<string> LastCustomImageDiagnostics = new();
     private static int LastPrefetchedImageCount;
 
-    private async Task<LicensedImage?> FindLicensedImageAsync(University school, CancellationToken ct, ISet<string>? excludedUrls = null)
+    private async Task<List<LicensedImage>> FindLicensedImagesAsync(University school, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
         var schoolName = school.Name;
-        // Discover official-site, every configured custom source, and MonoRoll together.
-        // This avoids stopping at the first source category and allows the image bytes to
-        // be downloaded/decoded concurrently before choosing the first usable candidate.
         var officialTask = FindOfficialSiteImagesAsync(school, ct, excludedUrls);
         var customTask = _customSources.GetImagesAsync(schoolName, ct, excludedUrls);
-        var monoTask = FindMonoRollImageAsync(schoolName, ct, excludedUrls);
-        await Task.WhenAll(officialTask, customTask, monoTask);
+        var monoTask = FindMonoRollImagesAsync(schoolName, ct, excludedUrls);
+        var internationalEnabled = _customSources.Settings.Data.EnableInternationalSources;
+        var openverseTask = internationalEnabled
+            ? FindOpenverseImagesAsync(schoolName, ct, excludedUrls)
+            : Task.FromResult(new List<LicensedImage>());
+        var commonsTask = internationalEnabled
+            ? FindCommonsImagesAsync(schoolName, ct, excludedUrls)
+            : Task.FromResult(new List<LicensedImage>());
+        await Task.WhenAll(officialTask, customTask, monoTask, openverseTask, commonsTask);
 
         var candidates = new List<LicensedImage>();
         candidates.AddRange(officialTask.Result);
         candidates.AddRange(customTask.Result.Select(candidate => new LicensedImage(
             candidate.Title, candidate.DownloadUrl, candidate.SourcePage, candidate.License,
             candidate.LicenseUrl, candidate.Artist, candidate.Credit, candidate.AttributionRequired)));
-        if (monoTask.Result is { } monoImage) candidates.Add(monoImage);
+        candidates.AddRange(monoTask.Result);
+        candidates.AddRange(openverseTask.Result);
+        candidates.AddRange(commonsTask.Result);
 
-        candidates = candidates.GroupBy(x => x.DownloadUrl, StringComparer.OrdinalIgnoreCase)
-            .Select(x => x.First()).ToList();
-        if (candidates.Count > 0)
-        {
-            var usable = new System.Collections.Concurrent.ConcurrentDictionary<int, LicensedImage>();
-            await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Count),
-                new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct },
-                async (index, token) =>
+        var blocked = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
+        candidates = candidates
+            .Where(image => !string.IsNullOrWhiteSpace(image.DownloadUrl) &&
+                excludedUrls?.Contains(image.DownloadUrl) != true &&
+                !IsGraphicCandidate(image.Title + " " + image.DownloadUrl) &&
+                IsUniversityPhotoCandidate(schoolName + " " + image.Title + " " + image.SourcePage, schoolName, blocked))
+            .GroupBy(image => image.DownloadUrl, StringComparer.OrdinalIgnoreCase)
+            .Select(group => group.First())
+            .ToList();
+
+        if (candidates.Count == 0) return new List<LicensedImage>();
+        var usable = new ConcurrentDictionary<int, LicensedImage>();
+        await Parallel.ForEachAsync(Enumerable.Range(0, candidates.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = 32, CancellationToken = ct },
+            async (index, token) =>
+            {
+                try
                 {
-                    try
-                    {
-                        await CacheImageAsync(candidates[index], token);
-                        usable[index] = candidates[index];
-                        Interlocked.Increment(ref LastPrefetchedImageCount);
-                    }
-                    catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-                    catch (Exception ex)
-                    {
-                        lock (LastSourceDiagnosticsLock)
-                            LastCustomImageDiagnostics.Add("图片候选下载/解码失败（" + candidates[index].Title + "）：" + DescribeException(ex));
-                    }
-                });
+                    await CacheImageAsync(candidates[index], token);
+                    usable[index] = candidates[index];
+                    Interlocked.Increment(ref LastPrefetchedImageCount);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+                catch (Exception ex)
+                {
+                    lock (LastSourceDiagnosticsLock)
+                        LastCustomImageDiagnostics.Add($"图片候选下载/解码失败（{schoolName} / {candidates[index].Title}）：{DescribeException(ex)}");
+                }
+            });
+        return usable.OrderBy(pair => pair.Key).Select(pair => pair.Value).ToList();
+    }
 
-            foreach (var item in usable.OrderBy(x => x.Key))
-                return item.Value;
-            LastOfficialSourceDiagnostic = $"高校“{schoolName}”：官网、自定义来源及 MonoRoll 共返回 {candidates.Count} 个候选，但并发下载/解码均失败；继续检查国际图库。";
-        }
-
-        if (!_customSources.Settings.Data.EnableInternationalSources) return null;
-
-        var openverseImage = await FindOpenverseImageAsync(schoolName, ct, excludedUrls);
-        if (openverseImage is not null) return openverseImage;
-        if (DateTime.UtcNow < CommonsUnavailableUntilUtc)
-        {
-            LastCommonsDiagnostic = $"Wikimedia Commons：此前网络请求失败，暂缓重试至 {CommonsUnavailableUntilUtc.ToLocalTime():HH:mm}。";
-            return null;
-        }
+    private static int ScoreImageCandidate(University school, LicensedImage image, string imagePath)
+    {
+        var title = image.Title ?? string.Empty;
+        var score = 0;
+        if (title.Contains(school.Name, StringComparison.OrdinalIgnoreCase)) score += 80;
+        var campusTerms = new[] { "校园", "校园风光", "校园风貌", "校园景色", "校区", "教学楼", "图书馆", "操场", "campus", "university grounds" };
+        score += campusTerms.Count(term => title.Contains(term, StringComparison.OrdinalIgnoreCase)) * 12;
+        if (Uri.TryCreate(school.OfficialHomepage, UriKind.Absolute, out var official) &&
+            Uri.TryCreate(image.SourcePage, UriKind.Absolute, out var source) &&
+            (source.Host.Equals(official.Host, StringComparison.OrdinalIgnoreCase) ||
+             source.Host.EndsWith("." + official.Host, StringComparison.OrdinalIgnoreCase)))
+            score += 30;
+        if (image.License.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) ||
+            image.License.Equals("CC0", StringComparison.OrdinalIgnoreCase) ||
+            image.License.Contains("Public domain", StringComparison.OrdinalIgnoreCase))
+            score += 8;
         try
         {
-        var search = Uri.EscapeDataString($"\"{schoolName}\" campus");
-        var url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" + search +
-                  "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata&iiurlwidth=2400&format=json";
-        var responseBody = await GetTextSafeAsync(url, 8_000_000, ct, "application/json");
-        using var doc = JsonDocument.Parse(responseBody);
-        if (!doc.RootElement.TryGetProperty("query", out var query) || !query.TryGetProperty("pages", out var pages))
-        {
-            LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”没有返回匹配图片。";
-            return null;
+            var info = new FileInfo(imagePath);
+            if (info.Length > 2 * 1024 * 1024) score += 8;
+            else if (info.Length > 700 * 1024) score += 4;
         }
-        foreach (var page in pages.EnumerateObject())
-        {
-            if (!page.Value.TryGetProperty("imageinfo", out var infos) || infos.GetArrayLength() == 0) continue;
-            var info = infos[0];
-            if (info.TryGetProperty("width", out var imageWidth) && imageWidth.GetInt32() < 320) continue;
-            if (info.TryGetProperty("height", out var imageHeight) && imageHeight.GetInt32() < 180) continue;
-            if (!info.TryGetProperty("extmetadata", out var meta)) continue;
-            string Get(string key) => meta.TryGetProperty(key, out var v) ? StripHtml(v.TryGetProperty("value", out var val) ? val.GetString() ?? "" : "") : "";
-            var fileTitle = page.Value.GetProperty("title").GetString() ?? "";
-            if (fileTitle.Contains("watermark", StringComparison.OrdinalIgnoreCase) || fileTitle.Contains("logo", StringComparison.OrdinalIgnoreCase)) continue;
-            if (_remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords.Any(keyword => fileTitle.Contains(keyword, StringComparison.OrdinalIgnoreCase))) continue;
-            var license = Get("LicenseShortName");
-            var artist = Get("Artist");
-            var allowedLicense =
-                license.StartsWith("CC BY 2.0", StringComparison.OrdinalIgnoreCase) ||
-                license.StartsWith("CC BY 3.0", StringComparison.OrdinalIgnoreCase) ||
-                license.StartsWith("CC BY 4.0", StringComparison.OrdinalIgnoreCase) ||
-                license.StartsWith("CC BY-SA 2.0", StringComparison.OrdinalIgnoreCase) ||
-                license.StartsWith("CC BY-SA 3.0", StringComparison.OrdinalIgnoreCase) ||
-                license.StartsWith("CC BY-SA 4.0", StringComparison.OrdinalIgnoreCase) ||
-                license.StartsWith("CC0", StringComparison.OrdinalIgnoreCase) ||
-                license.Contains("Public domain", StringComparison.OrdinalIgnoreCase) ||
-                license.Contains("公有领域", StringComparison.OrdinalIgnoreCase);
-            if (!allowedLicense || (license.StartsWith("CC BY", StringComparison.OrdinalIgnoreCase) && string.IsNullOrWhiteSpace(artist)))
-                continue;
-            var imageUrl = info.TryGetProperty("thumburl", out var thumb) ? thumb.GetString() :
-                info.GetProperty("url").GetString();
-            if (string.IsNullOrWhiteSpace(imageUrl) || excludedUrls?.Contains(imageUrl) == true) continue;
-            LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”选中“{fileTitle}”（许可 {license}）。";
-            return new LicensedImage(fileTitle.Length > 0 ? fileTitle : "Wikimedia Commons image",
-                imageUrl, info.GetProperty("descriptionurl").GetString() ?? "https://commons.wikimedia.org/",
-                license, Get("LicenseUrl"), artist, Get("Credit"), Get("AttributionRequired"));
-        }
-        LastCommonsDiagnostic = $"Wikimedia Commons：高校“{schoolName}”返回结果，但没有图片通过分辨率、相关性和许可筛选。";
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex)
-        {
-            CommonsUnavailableUntilUtc = DateTime.UtcNow.AddHours(6);
-            LastCommonsDiagnostic = "Wikimedia Commons 请求/解析失败，6 小时内不重复触发超时请求：" + DescribeException(ex);
-        }
-        return null;
+        catch { }
+        return score;
     }
 
-    private async Task<LicensedImage?> FindMonoRollImageAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
+    private static bool IsGraphicCandidate(string value)
+    {
+        string[] rejected =
+        {
+            "二维码", "扫码", "qrcode", "qr-code", "qr_code", "qr code", "poster", "海报", "宣传图",
+            "宣传海报", "招生简章", "招生宣传", "截图", "截屏", "screenshot", "screen-shot",
+            "logo", "校徽", "徽标", "标志", "公众号", "微信", "wechat", "avatar", "头像",
+            "证件照", "证书", "地图导览", "校园地图", "icon", "banner", "广告"
+        };
+        return rejected.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase));
+    }
+
+        private async Task<List<LicensedImage>> FindMonoRollImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
         var images = await GetMonoRollImagesAsync(ct);
-        if (images.Count == 0) return null;
         var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
-        var candidates = images.Where(image => IsUniversityPhotoCandidate(image.Title, schoolName, blockedKeywords) &&
+        var candidates = images.Where(image =>
+            IsUniversityPhotoCandidate(image.Title, schoolName, blockedKeywords) &&
+            !IsGraphicCandidate(image.Title + " " + image.DownloadUrl) &&
             excludedUrls?.Contains(image.DownloadUrl) != true).ToList();
-        if (candidates.Count == 0)
-        {
-            LastMonoRollDiagnostic = $"MonoRoll：图库清单 {images.Count} 项；高校“{schoolName}”没有同时满足学校身份与校园场景证据的标题候选。";
-            return null;
-        }
-        LastMonoRollDiagnostic = $"MonoRoll：高校“{schoolName}”匹配到 {candidates.Count} 项高校校园候选。";
-        return candidates[_random.Next(candidates.Count)];
+        LastMonoRollDiagnostic = candidates.Count == 0
+            ? $"MonoRoll：图库清单 {images.Count} 项；高校“{schoolName}”没有符合校园照片规则的候选。"
+            : $"MonoRoll：高校“{schoolName}”匹配到 {candidates.Count} 项校园照片候选。";
+        return candidates;
     }
 
-    private static bool IsUniversityPhotoCandidate(string title, string schoolName, IReadOnlyCollection<string> additionalBlockedKeywords)
+        private static bool IsUniversityPhotoCandidate(string title, string schoolName, IReadOnlyCollection<string> additionalBlockedKeywords)
     {
         if (string.IsNullOrWhiteSpace(title)) return false;
         if (additionalBlockedKeywords.Any(keyword => title.Contains(keyword, StringComparison.OrdinalIgnoreCase))) return false;
@@ -793,7 +978,7 @@ public sealed class CampusContentService
             "小学", "中学", "初中", "高中", "职高", "中职", "幼儿园",
             "培训班", "补习班", "辅导班", "考场", "课桌", "书桌", "作业本"
         };
-        if (rejected.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase))) return false;
+        if (rejected.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase)) || IsGraphicCandidate(value)) return false;
 
         string[] institutionEvidence =
         {
@@ -1015,7 +1200,7 @@ public sealed class CampusContentService
     {
         var sections = new List<string>();
         if (!string.IsNullOrWhiteSpace(school.Description))
-            sections.Add("学校概况\n" + school.Description.Trim());
+            sections.Add((string.IsNullOrWhiteSpace(school.DescriptionSource) ? "学校概况" : "学校概况（百度百科）") + "\n" + school.Description.Trim());
         if (!string.IsNullOrWhiteSpace(school.OfficialSummary))
             sections.Add("办学与发展\n" + school.OfficialSummary.Trim());
         if (!string.IsNullOrWhiteSpace(school.Projects))
@@ -1076,6 +1261,8 @@ public sealed class CampusContentService
     }
     private sealed record University(string Id, string Name, string Location, string Description, string Source,
         string? OfficialHomepage = null, string? Projects = null, string[]? OfficialPages = null,
-        string? OfficialSummary = null, string? AdmissionsSourcePage = null);
+        string? OfficialSummary = null, string? AdmissionsSourcePage = null,
+        string? DescriptionSource = null, DateTime? DescriptionRetrievedAtUtc = null);
+    private sealed record BaiduBaikeCacheEntry(string Summary, string SourceUrl, DateTime RetrievedAtUtc);
     private sealed record LicensedImage(string Title, string DownloadUrl, string SourcePage, string License, string LicenseUrl, string Artist, string Credit, string AttributionRequired);
 }
