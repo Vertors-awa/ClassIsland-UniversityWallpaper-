@@ -641,6 +641,168 @@ def openverse_candidates(school):
     return out
 
 
+def flickr_candidates(school):
+    """Search Flickr public photos; require an API key and item-level CC0/CC BY rights."""
+    api_key = os.environ.get("FLICKR_API_KEY", "").strip()
+    if not api_key:
+        return []
+    api = "https://www.flickr.com/services/rest/"
+    license_map = {
+        "4": "CC BY 2.0", "5": "CC BY-SA 2.0",
+        "9": "CC0", "10": "CC BY 4.0", "11": "CC BY-SA 4.0",
+    }
+    out, seen = [], set()
+    for name in school_search_names(school):
+        params = {
+            "method": "flickr.photos.search", "api_key": api_key,
+            "format": "json", "nojsoncallback": 1,
+            "text": f'"{name}" campus architecture landscape',
+            "license": ",".join(license_map), "media": "photos",
+            "content_type": 1, "sort": "relevance", "per_page": 30,
+            "extras": "description,license,owner_name,url_c,url_l,url_o",
+        }
+        data = get(api + "?" + requests.compat.urlencode(params)).json()
+        if data.get("stat") != "ok":
+            raise RuntimeError("Flickr API returned an unsuccessful response")
+        for photo in data.get("photos", {}).get("photo", []):
+            photo_id = str(photo.get("id") or "")
+            if not photo_id or photo_id in seen:
+                continue
+            title = str(photo.get("title") or "")
+            description = photo.get("description", {})
+            if isinstance(description, dict):
+                description = description.get("_content", "")
+            combined = " ".join((title, str(description)))
+            if not image_metadata_allowed(combined):
+                continue
+            license_name = license_map.get(str(photo.get("license", "")))
+            artist = str(photo.get("ownername") or "")
+            if license_name not in LICENSES:
+                continue
+            if license_name.startswith(("CC BY", "CC BY-SA")) and not artist:
+                continue
+            image_url = next((photo.get(key) for key in ("url_l", "url_o", "url_c")
+                              if str(photo.get(key, "")).startswith("https://")), "")
+            if not image_url:
+                continue
+            seen.add(photo_id)
+            out.append({
+                "title": title, "url": image_url,
+                "page": f"https://www.flickr.com/photos/{photo.get('owner')}/{photo_id}",
+                "license": license_name,
+                "licenseUrl": f"https://creativecommons.org/licenses/{'by-sa' if 'BY-SA' in license_name else 'by'}/{license_name.split()[-1]}/",
+                "artist": artist, "redistributable": True, "sourceType": "flickr",
+            })
+            if len(out) >= 30:
+                return out
+    return out
+
+
+def europeana_candidates(school):
+    """Search Europeana's explicitly open-reuse image records; API key is optional."""
+    api_key = os.environ.get("EUROPEANA_API_KEY", "").strip()
+    if not api_key:
+        return []
+    api = "https://api.europeana.eu/record/v2/search.json"
+    license_map = {
+        "http://creativecommons.org/publicdomain/zero/1.0/": "CC0",
+        "https://creativecommons.org/publicdomain/zero/1.0/": "CC0",
+        "http://creativecommons.org/publicdomain/mark/1.0/": "Public domain",
+        "https://creativecommons.org/publicdomain/mark/1.0/": "Public domain",
+        "http://creativecommons.org/licenses/by/4.0/": "CC BY 4.0",
+        "https://creativecommons.org/licenses/by/4.0/": "CC BY 4.0",
+        "http://creativecommons.org/licenses/by-sa/4.0/": "CC BY-SA 4.0",
+        "https://creativecommons.org/licenses/by-sa/4.0/": "CC BY-SA 4.0",
+    }
+    out, seen = [], set()
+    for name in school_search_names(school):
+        params = {
+            "query": f'"{name}" AND (campus OR university OR college)',
+            "reusability": "open", "media": "true", "thumbnail": "true",
+            "rows": 30, "wskey": api_key,
+        }
+        data = get(api + "?" + requests.compat.urlencode(params)).json()
+        for item in data.get("items", []):
+            item_id = str(item.get("id") or item.get("guid") or "")
+            if not item_id or item_id in seen:
+                continue
+            title_value = item.get("title") or [""]
+            title = str(title_value[0] if isinstance(title_value, list) else title_value)
+            descriptions = item.get("dcDescription") or []
+            description = " ".join(str(x) for x in descriptions) if isinstance(descriptions, list) else str(descriptions)
+            if not image_metadata_allowed(title, description):
+                continue
+            rights_value = item.get("edmRights") or [""]
+            rights = str(rights_value[0] if isinstance(rights_value, list) else rights_value)
+            license_name = license_map.get(rights)
+            if license_name not in LICENSES:
+                continue
+            creator_value = item.get("dcCreator") or []
+            artist = ", ".join(str(x) for x in creator_value) if isinstance(creator_value, list) else str(creator_value)
+            if license_name.startswith(("CC BY", "CC BY-SA")) and not artist:
+                continue
+            image_url = str(item.get("edmIsShownBy") or item.get("edmPreview") or "")
+            if not image_url.startswith("https://"):
+                continue
+            seen.add(item_id)
+            out.append({
+                "title": title, "url": image_url,
+                "page": item.get("guid") or f"https://www.europeana.eu/item{item_id}",
+                "license": license_name, "licenseUrl": rights, "artist": artist,
+                "redistributable": True, "sourceType": "europeana",
+            })
+            if len(out) >= 30:
+                return out
+    return out
+
+
+def smithsonian_candidates(school):
+    """Search Smithsonian Open Access; only records explicitly marked CC0 are accepted."""
+    api_key = os.environ.get("SMITHSONIAN_API_KEY", "").strip()
+    if not api_key:
+        return []
+    api = "https://api.si.edu/openaccess/api/v1.0/search"
+    out, seen = [], set()
+    for name in school_search_names(school):
+        params = {
+            "q": f'"{name}" AND (campus OR university OR college)',
+            "rows": 30, "api_key": api_key,
+        }
+        data = get(api + "?" + requests.compat.urlencode(params)).json()
+        for row in data.get("response", {}).get("rows", []):
+            content = row.get("content", {})
+            descriptive = content.get("descriptiveNonRepeating", {})
+            usage = str(descriptive.get("online_media", {}).get("usage", "") or
+                        content.get("freetouse", "")).strip().lower()
+            if usage not in {"cc0", "true", "yes"}:
+                continue
+            title = str(content.get("descriptiveNonRepeating", {}).get("title", {}).get("content", "")
+                        if isinstance(content.get("descriptiveNonRepeating", {}).get("title"), dict)
+                        else content.get("descriptiveNonRepeating", {}).get("title", ""))
+            if not image_metadata_allowed(title):
+                continue
+            media = descriptive.get("online_media", {}).get("media", [])
+            if isinstance(media, dict):
+                media = [media]
+            image_url = next((str(x.get("content") or "") for x in media
+                              if str(x.get("content") or "").startswith("https://")), "")
+            if not image_url:
+                continue
+            record_id = str(row.get("id") or image_url)
+            if record_id in seen:
+                continue
+            seen.add(record_id)
+            out.append({
+                "title": title, "url": image_url,
+                "page": f"https://www.si.edu/object/{record_id}",
+                "license": "CC0", "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "artist": "", "redistributable": True, "sourceType": "smithsonian-open-access",
+            })
+            if len(out) >= 30:
+                return out
+    return out
+
+
 _MONOROLL_CACHE = None
 def monoroll_candidates(school):
     global _MONOROLL_CACHE
@@ -974,7 +1136,7 @@ def main():
         stage_times={}
         stage_started=time.monotonic()
         text_future=submit_network(text_sources,s)
-        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,loc_candidates,monoroll_candidates)
+        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,loc_candidates,flickr_candidates,europeana_candidates,smithsonian_candidates,monoroll_candidates)
         source_futures=[submit_network(fn,s) for fn in source_functions]
         text=text_future.result()
         stage_times["text_seconds"]=round(time.monotonic()-stage_started,2)
