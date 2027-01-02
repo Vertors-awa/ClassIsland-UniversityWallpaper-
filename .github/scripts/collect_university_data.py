@@ -12,6 +12,80 @@ from bs4 import BeautifulSoup
 from PIL import Image
 from io import BytesIO
 
+# Optional zero-shot visual audit. It runs only in the collection workflow and is
+# deliberately not bundled into the ClassIsland plugin.
+VISION_MODEL_ID = "google/siglip-base-patch16-224"
+VISION_MODEL_ENABLED = os.environ.get("CAMPUS_VISION_MODEL", "0") == "1"
+VISION_MODEL_LOCK = threading.Lock()
+VISION_MODEL_STATE = {"model": None, "processor": None, "error": None}
+VISION_AUDIT_LOCK = threading.Lock()
+VISION_AUDIT_COUNTS = {"pass": 0, "reject": 0, "review": 0, "error": 0}
+VISION_LABELS = [
+    "a wide scenic photograph of a real university campus with academic buildings, trees and open grounds",
+    "a close-up photograph of a campus signboard, nameplate, building plaque or directory sign",
+    "a photograph dominated by a banner, advertisement, event poster or recruitment poster",
+    "a photograph dominated by people, a crowd, a group portrait or a single person's face",
+    "a photograph of an indoor hallway, corridor, room or classroom",
+    "a photograph of a campus landscape, garden, lake, courtyard or tree-lined walkway",
+    "a photograph of a non-campus scene unrelated to a university",
+    "a screenshot, collage, logo, emblem, QR code or graphic design",
+]
+
+def classify_vision_scores(scores):
+    """Conservative SigLIP decision; uncertain images are not auto-published."""
+    if len(scores) != len(VISION_LABELS):
+        return "review", "invalid-model-output"
+    campus = max(float(scores[0]), float(scores[5]))
+    negative = {
+        "signage": float(scores[1]),
+        "poster_or_banner": float(scores[2]),
+        "people_or_portrait": float(scores[3]),
+        "indoor_scene": float(scores[4]),
+        "unrelated_scene": float(scores[6]),
+        "graphic_or_collage": float(scores[7]),
+    }
+    strongest_name, strongest = max(negative.items(), key=lambda item: item[1])
+    if strongest >= 0.42 and strongest >= campus + 0.08:
+        return "reject", strongest_name
+    if campus >= 0.32 and strongest < campus + 0.08:
+        return "pass", "campus-scene"
+    return "review", "ambiguous-visual-content"
+
+def load_vision_model():
+    if VISION_MODEL_STATE["model"] is not None:
+        return VISION_MODEL_STATE["model"], VISION_MODEL_STATE["processor"]
+    if VISION_MODEL_STATE["error"]:
+        raise RuntimeError(VISION_MODEL_STATE["error"])
+    with VISION_MODEL_LOCK:
+        if VISION_MODEL_STATE["model"] is not None:
+            return VISION_MODEL_STATE["model"], VISION_MODEL_STATE["processor"]
+        try:
+            import torch
+            from transformers import AutoModel, AutoProcessor
+            processor = AutoProcessor.from_pretrained(VISION_MODEL_ID)
+            model = AutoModel.from_pretrained(VISION_MODEL_ID)
+            model.eval()
+            VISION_MODEL_STATE.update({"model": model, "processor": processor})
+            return model, processor
+        except Exception as exc:
+            VISION_MODEL_STATE["error"] = f"visual model unavailable: {type(exc).__name__}: {exc}"
+            raise RuntimeError(VISION_MODEL_STATE["error"]) from exc
+
+def inspect_with_vision_model(image):
+    if not VISION_MODEL_ENABLED:
+        return "pass", "model-disabled", []
+    import torch
+    model, processor = load_vision_model()
+    with VISION_MODEL_LOCK, torch.inference_mode():
+        inputs = processor(text=VISION_LABELS, images=image, padding="max_length", return_tensors="pt")
+        outputs = model(**inputs)
+        scores = torch.sigmoid(outputs.logits_per_image)[0].cpu().tolist()
+    verdict, reason = classify_vision_scores(scores)
+    with VISION_AUDIT_LOCK:
+        VISION_AUDIT_COUNTS[verdict] = VISION_AUDIT_COUNTS.get(verdict, 0) + 1
+    return verdict, reason, [round(float(value), 4) for value in scores]
+
+
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
 BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot|拼图|collage|montage", re.I)
@@ -573,7 +647,7 @@ def validate_existing_image(path, item):
             if actual_sha.lower()!=str(expected_sha).lower(): return False
         # Only images with a well-formed, matching digest may use the v3 fast path.
         # Legacy/missing-digest images must pass the full image inspection again.
-        if item.get("filterVersion")=="campus-filter-v4" and expected_sha: return True
+        if item.get("filterVersion")=="campus-filter-v5" and expected_sha: return True
         image=Image.open(BytesIO(payload)); image.verify()
         image=Image.open(BytesIO(payload)); width,height=image.size
         if width<1280 or height<720: return False
@@ -613,6 +687,16 @@ def inspect_download(candidate, school, dest):
             transparent=sum(1 for value in alpha.resize((64,64)).getdata() if value < 32) / 4096
             if transparent > 0.12 and 0.72 <= w/max(1,h) <= 1.35: return None
         image=original.convert("RGB")
+        # Model inspection runs after deterministic checks and before saving bytes.
+        # Review/reject/error all fail closed; only a confident campus-scene result passes.
+        if VISION_MODEL_ENABLED:
+            verdict, vision_reason, vision_scores = inspect_with_vision_model(image)
+            if verdict != "pass":
+                return None
+            candidate["visionModel"] = VISION_MODEL_ID
+            candidate["visionVerdict"] = verdict
+            candidate["visionReason"] = vision_reason
+            candidate["visionScores"] = vision_scores
         # OCR rejects text-dense posters/screenshots while retaining ordinary campus signage.
         # OCR and QR inspection are CPU-bound; never run more than CPU_WORKERS at once.
         with CPU_PROCESSING:
@@ -644,7 +728,7 @@ def inspect_download(candidate, school, dest):
         file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
         candidate.update({"id":source_digest[:20],"file":str(path.relative_to(ROOT)).replace("\\","/"),
                           "sourceSha256":source_digest,"sha256":file_digest,"bytes":path.stat().st_size,"width":w,"height":h,
-                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v4"})
+                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v5"})
         return candidate
     except Exception:
         return None
@@ -736,7 +820,7 @@ def main():
                 retained["sourceSha256"]=retained.get("sourceSha256") or retained.get("sha256","")
                 retained["sha256"]=hashlib.sha256(local_file.read_bytes()).hexdigest()
                 retained["qualityScore"]=retained.get("qualityScore",quality_score(retained))
-                retained["filterVersion"]="campus-filter-v4"
+                retained["filterVersion"]="campus-filter-v5"
                 old_urls.add(retained.get("url",""))
                 for key in ("subjectFile","maskFile"):
                     if retained.get(key):
@@ -846,7 +930,7 @@ def main():
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
         "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
         "imageSourceErrorsBySource":image_source_errors_by_source,
-        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
+        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,"visionModel":{"enabled":VISION_MODEL_ENABLED,"model":VISION_MODEL_ID if VISION_MODEL_ENABLED else None,"decisions":VISION_AUDIT_COUNTS},
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
