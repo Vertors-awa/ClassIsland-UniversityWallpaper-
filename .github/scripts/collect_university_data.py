@@ -353,6 +353,54 @@ def internet_archive_candidates(school):
             if len(out)>=30: return out
     return out
 
+def loc_candidates(school):
+    """Search Library of Congress photos; accept only explicit, whitelisted item-level licenses."""
+    api = "https://www.loc.gov/photos/"
+    params = {"q": f'"{school["name"]}" campus', "fo": "json", "c": 30}
+    data = get(api + "?" + requests.compat.urlencode(params)).json()
+    license_map = {
+        "cc0": "CC0", "cc0 1.0": "CC0", "public domain": "Public domain",
+        "cc by 2.0": "CC BY 2.0", "cc by 3.0": "CC BY 3.0", "cc by 4.0": "CC BY 4.0",
+        "cc by-sa 2.0": "CC BY-SA 2.0", "cc by-sa 3.0": "CC BY-SA 3.0", "cc by-sa 4.0": "CC BY-SA 4.0",
+        "https://creativecommons.org/publicdomain/zero/1.0/": "CC0",
+        "https://creativecommons.org/licenses/by/2.0/": "CC BY 2.0",
+        "https://creativecommons.org/licenses/by/3.0/": "CC BY 3.0",
+        "https://creativecommons.org/licenses/by/4.0/": "CC BY 4.0",
+        "https://creativecommons.org/licenses/by-sa/2.0/": "CC BY-SA 2.0",
+        "https://creativecommons.org/licenses/by-sa/3.0/": "CC BY-SA 3.0",
+        "https://creativecommons.org/licenses/by-sa/4.0/": "CC BY-SA 4.0",
+    }
+    out = []
+    for item in data.get("results", []):
+        rights = str(item.get("rights") or item.get("rights_statement") or "").strip().lower()
+        license_name = license_map.get(rights)
+        if license_name not in LICENSES:
+            continue
+        title = str(item.get("title") or "")
+        description = str(item.get("description") or "")
+        if not image_metadata_allowed(title, description):
+            continue
+        images = item.get("image_url") or item.get("image_urls") or []
+        if isinstance(images, str):
+            images = [images]
+        image_url = next((value for value in reversed(images) if isinstance(value, str) and value.startswith("https://")), "")
+        if not image_url:
+            continue
+        creator = item.get("contributor") or item.get("creator") or ""
+        if isinstance(creator, list):
+            creator = ", ".join(str(value) for value in creator)
+        if license_name.startswith(("CC BY", "CC BY-SA")) and not creator:
+            continue
+        out.append({
+            "title": title, "url": image_url, "page": item.get("url") or item.get("id"),
+            "license": license_name, "licenseUrl": rights, "artist": str(creator),
+            "redistributable": True, "sourceType": "loc",
+        })
+        if len(out) >= 30:
+            break
+    return out
+
+
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
     params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
@@ -532,7 +580,7 @@ def main():
         stage_times={}
         stage_started=time.monotonic()
         text_future=submit_network(text_sources,s)
-        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,monoroll_candidates)
+        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,loc_candidates,monoroll_candidates)
         source_futures=[submit_network(fn,s) for fn in source_functions]
         text=text_future.result()
         stage_times["text_seconds"]=round(time.monotonic()-stage_started,2)
