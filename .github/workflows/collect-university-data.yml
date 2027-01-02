@@ -1,8 +1,12 @@
 name: Collect and screen university data
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+    inputs:
+      school_ids:
+        description: "Comma-separated university IDs for an isolated sample run"
+        required: true
+        default: "key-003,key-007,key-062,key-073,key-090"
+        type: string
   schedule:
     - cron: "17 2 * * *"
 permissions:
@@ -22,16 +26,46 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
           pip install requests beautifulsoup4 pillow opencv-python-headless pytesseract
-      - name: Download last published data for stable incremental selection
+      - name: Download last published data for scheduled full collection
+        if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p previous
           gh release download wallpaper-data-latest --dir previous || true
           python .github/scripts/restore_previous_release.py previous previous/unpacked
+      - name: Collect selected sample universities
+        if: github.event_name == 'workflow_dispatch'
+        run: >-
+          python .github/scripts/collect_university_data.py
+          --school-ids "${{ inputs.school_ids }}"
+          --data-dir wallpaper-data-test
       - name: Collect all 112 universities
+        if: github.event_name == 'schedule'
         run: python .github/scripts/collect_university_data.py --previous-dir previous/unpacked
-      - name: Validate index and school limits
+      - name: Validate isolated sample
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          REQUESTED_SCHOOL_IDS: ${{ inputs.school_ids }}
+        run: |
+          python - <<'PY'
+          import json, os
+          expected=[x.strip() for x in os.environ['REQUESTED_SCHOOL_IDS'].split(',') if x.strip()]
+          root='wallpaper-data-test/staging/'
+          index=json.load(open(root+'index.json',encoding='utf-8'))
+          diagnostics=json.load(open(root+'diagnostics.json',encoding='utf-8'))
+          actual=[x['id'] for x in diagnostics['schools']]
+          assert len(expected) == len(set(expected)) and actual == expected, (expected,actual)
+          assert diagnostics['schoolsScanned'] == len(expected)
+          assert diagnostics['schoolsCompleted'] == len(expected)
+          assert diagnostics['schoolsFailed'] == 0
+          assert len({x['id'] for x in index['universities']}) == len(index['universities'])
+          assert all(1 <= len(x['images']) <= 10 for x in index['universities'])
+          print('Sample validation passed:', len(expected), 'schools;', index['universityCount'], 'with qualified images')
+          print('Per-school qualified images:', {x['name']:x['qualifiedCount'] for x in diagnostics['schools']})
+          PY
+      - name: Validate full collection
+        if: github.event_name == 'schedule'
         run: |
           python - <<'PY'
           import json
@@ -50,7 +84,7 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: university-wallpaper-staging
-          path: wallpaper-data/
+          name: ${{ github.event_name == 'workflow_dispatch' && 'university-wallpaper-sample-test' || 'university-wallpaper-staging' }}
+          path: ${{ github.event_name == 'workflow_dispatch' && 'wallpaper-data-test/' || 'wallpaper-data/' }}
           if-no-files-found: error
           retention-days: 7
