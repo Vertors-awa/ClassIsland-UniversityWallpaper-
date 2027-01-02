@@ -359,7 +359,7 @@ class CatalogTests(unittest.TestCase):
             finally:
                 module.Image = original_image
 
-    def test_siglip_visual_audit_rejects_signage_people_and_ambiguous_images(self):
+    def test_siglip_visual_audit_supports_strict_and_relaxed_profiles(self):
         module = load_collector_module()
         count = len(module.VISION_LABELS)
         self.assertEqual(8, count)
@@ -367,6 +367,7 @@ class CatalogTests(unittest.TestCase):
         campus = [0.05] * count
         campus[0] = 0.78
         campus[5] = 0.72
+        module.VISION_AUDIT_PROFILE = "strict"
         self.assertEqual(("pass", "campus-scene"), module.classify_vision_scores(campus))
 
         sign = [0.05] * count
@@ -379,9 +380,24 @@ class CatalogTests(unittest.TestCase):
         banner[2] = 0.75
         self.assertEqual(("reject", "poster_or_banner"), module.classify_vision_scores(banner))
 
-        ambiguous = [0.2] * count
-        self.assertEqual(("review", "ambiguous-visual-content"), module.classify_vision_scores(ambiguous))
+        # Representative low-magnitude values from the five-school SigLIP audit.
+        observed_campus = [1e-6] * count
+        observed_campus[0] = 0.00012
+        observed_campus[5] = 0.00011
+        module.VISION_AUDIT_PROFILE = "strict"
+        self.assertEqual(("review", "ambiguous-visual-content"), module.classify_vision_scores(observed_campus))
+        module.VISION_AUDIT_PROFILE = "relaxed"
+        self.assertEqual(("pass", "campus-scene-relaxed"), module.classify_vision_scores(observed_campus))
+
+        strong_unrelated = [1e-7] * count
+        strong_unrelated[0] = 0.0017
+        strong_unrelated[6] = 0.0051
+        self.assertEqual(("reject", "unrelated_scene"), module.classify_vision_scores(strong_unrelated))
+
+        weak = [1e-7] * count
+        self.assertEqual(("review", "below-relaxed-campus-floor"), module.classify_vision_scores(weak))
         self.assertEqual(("review", "invalid-model-output"), module.classify_vision_scores([0.1]))
+        self.assertEqual(("review", "invalid-model-output"), module.classify_vision_scores([0.1] * 7 + [float("nan")]))
 
     def test_school_search_aliases_cover_all_isolated_sample_schools(self):
         module = load_collector_module()
@@ -403,6 +419,9 @@ class CatalogTests(unittest.TestCase):
         project = (ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
         self.assertIn('google/siglip-base-patch16-224', source)
         self.assertIn('VISION_PROMPT_VERSION = "campus-v3"', source)
+        self.assertIn('VISION_AUDIT_PROFILE = os.environ.get("CAMPUS_VISION_PROFILE", "strict")', source)
+        self.assertIn('assert vision.get(\'profile\') == \'relaxed\'', workflow)
+        self.assertIn('campus-v3-thresholds-v2', source)
         self.assertIn("lecture halls, teaching buildings, libraries", source)
         self.assertIn("lakes, ponds, courtyards, walkways", source)
         self.assertIn("documentary photo", source)
