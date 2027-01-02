@@ -327,6 +327,20 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(("review", "ambiguous-visual-content"), module.classify_vision_scores(ambiguous))
         self.assertEqual(("review", "invalid-model-output"), module.classify_vision_scores([0.1]))
 
+    def test_school_search_aliases_cover_all_isolated_sample_schools(self):
+        module = load_collector_module()
+        expected = {
+            "清华大学": "Tsinghua University",
+            "北京理工大学": "Beijing Institute of Technology",
+            "浙江大学": "Zhejiang University",
+            "武汉大学": "Wuhan University",
+            "四川大学": "Sichuan University",
+        }
+        for school_name, english_name in expected.items():
+            with self.subTest(school=school_name):
+                self.assertIn(english_name, module.school_search_names({"name": school_name}))
+        self.assertNotIn("National Tsing Hua University", module.school_search_names({"name": "清华大学"}))
+
     def test_visual_model_is_collection_only_and_never_changes_license_gate(self):
         source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
         workflow = (ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
