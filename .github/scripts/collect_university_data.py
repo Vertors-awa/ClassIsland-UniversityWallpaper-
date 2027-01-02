@@ -688,6 +688,32 @@ def inspect_download(candidate, school, dest):
             transparent=sum(1 for value in alpha.resize((64,64)).getdata() if value < 32) / 4096
             if transparent > 0.12 and 0.72 <= w/max(1,h) <= 1.35: return None
         image=original.convert("RGB")
+        # OCR rejects text-dense posters/screenshots while retaining ordinary campus signage.
+        # OCR and QR inspection are CPU-bound; never run more than CPU_WORKERS at once.
+        with CPU_PROCESSING:
+            try:
+                import pytesseract
+                data=pytesseract.image_to_data(image,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT,timeout=8)
+                words=[word.strip() for word,confidence in zip(data.get("text",[]),data.get("conf",[]))
+                       if word.strip() and float(confidence) >= 45]
+                if len(words) >= 48 and sum(len(word) for word in words) >= 180: return None
+                # Reject signboards/nameplates dominated by readable text, but do not
+                # reject ordinary campus scenes for a small amount of incidental signage.
+                if len(words) >= 4 and sum(len(word) for word in words) >= 12:
+                    boxes = [(int(w), int(h)) for w,h,word,confidence in zip(
+                        data.get("width",[]), data.get("height",[]), data.get("text",[]), data.get("conf",[])
+                    ) if word.strip() and float(confidence) >= 60]
+                    text_area = sum(max(0,w) * max(0,h) for w,h in boxes)
+                    if text_area / max(1, image.width * image.height) >= 0.18:
+                        return None
+            except Exception:
+                pass
+            # QR detection is an additional hard rejection when OpenCV is available.
+            try:
+                import cv2, numpy as np
+                detector=cv2.QRCodeDetector()
+                if detector.detect(np.array(image))[0]: return None
+            except ImportError: pass
         # Model inspection runs after deterministic checks and before saving bytes.
         # Review/reject/error all fail closed; only a confident campus-scene result passes.
         if VISION_MODEL_ENABLED:
@@ -717,32 +743,6 @@ def inspect_download(candidate, school, dest):
             candidate["visionVerdict"] = verdict
             candidate["visionReason"] = vision_reason
             candidate["visionScores"] = vision_scores
-        # OCR rejects text-dense posters/screenshots while retaining ordinary campus signage.
-        # OCR and QR inspection are CPU-bound; never run more than CPU_WORKERS at once.
-        with CPU_PROCESSING:
-            try:
-                import pytesseract
-                data=pytesseract.image_to_data(image,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT,timeout=8)
-                words=[word.strip() for word,confidence in zip(data.get("text",[]),data.get("conf",[]))
-                       if word.strip() and float(confidence) >= 45]
-                if len(words) >= 48 and sum(len(word) for word in words) >= 180: return None
-                # Reject signboards/nameplates dominated by readable text, but do not
-                # reject ordinary campus scenes for a small amount of incidental signage.
-                if len(words) >= 4 and sum(len(word) for word in words) >= 12:
-                    boxes = [(int(w), int(h)) for w,h,word,confidence in zip(
-                        data.get("width",[]), data.get("height",[]), data.get("text",[]), data.get("conf",[])
-                    ) if word.strip() and float(confidence) >= 60]
-                    text_area = sum(max(0,w) * max(0,h) for w,h in boxes)
-                    if text_area / max(1, image.width * image.height) >= 0.18:
-                        return None
-            except Exception:
-                pass
-            # QR detection is an additional hard rejection when OpenCV is available.
-            try:
-                import cv2, numpy as np
-                detector=cv2.QRCodeDetector()
-                if detector.detect(np.array(image))[0]: return None
-            except ImportError: pass
         source_digest=hashlib.sha256(raw).hexdigest()
         path=dest/(source_digest+".jpg"); image.save(path,"JPEG",quality=92,optimize=True)
         file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
