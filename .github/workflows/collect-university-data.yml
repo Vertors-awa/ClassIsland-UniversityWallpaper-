@@ -40,7 +40,13 @@ jobs:
           assert d['universityCount'] == len(d['universities'])
           assert all(1 <= len(x['images']) <= 10 for x in d['universities'])
           assert len({x['id'] for x in d['universities']}) == len(d['universities'])
-          print('Index validation passed:', d['universityCount'], 'schools')
+          diagnostics=json.load(open('wallpaper-data/staging/diagnostics.json',encoding='utf-8'))
+          assert diagnostics['schoolsScanned'] == 112
+          assert diagnostics['schoolsCompleted'] == 112
+          assert diagnostics['schoolsFailed'] == 0
+          assert len({x['id'] for x in diagnostics['schools']}) == 112
+          no_images=[x['name'] for x in diagnostics['schools'] if x['status']=='no-qualified-public-image']
+          print('Index validation passed:', d['universityCount'], 'published schools; scanned 112; no licensed image:', len(no_images))
           PY
       - uses: actions/upload-artifact@v4
         with:
