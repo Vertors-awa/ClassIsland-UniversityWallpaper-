@@ -814,6 +814,85 @@ def smithsonian_candidates(school):
 
 
 _MONOROLL_CACHE = None
+def cleveland_museum_candidates(school):
+    """Search Cleveland Museum of Art CC0 records without an API key."""
+    api = "https://openaccess-api.clevelandart.org/api/artworks/"
+    out = []
+    seen = set()
+    for name in school_search_names(school):
+        params = {"q": f'"{name}" campus university college library architecture',
+                  "cc0": 1, "has_image": 1, "limit": 50}
+        data = get(api + "?" + requests.compat.urlencode(params)).json()
+        for item in data.get("data", []):
+            title = str(item.get("title") or "")
+            description = str(item.get("description") or "")
+            if not image_metadata_allowed(title, description):
+                continue
+            if str(item.get("share_license_status") or "").upper() != "CC0":
+                continue
+            web_image = item.get("images", {}).get("web", {}) if isinstance(item.get("images"), dict) else {}
+            image_url = web_image.get("url") or item.get("web_image")
+            if not image_url or not str(image_url).startswith("https://"):
+                continue
+            key = str(item.get("id") or image_url)
+            if key in seen:
+                continue
+            seen.add(key)
+            creators = item.get("creators") or []
+            artist = ", ".join(
+                str(value.get("description") or value.get("name") or "")
+                for value in creators if isinstance(value, dict)
+            )
+            out.append({
+                "title": title, "url": image_url,
+                "page": item.get("url") or f"https://www.clevelandart.org/art/{item.get('accession_number', '')}",
+                "license": "CC0", "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+                "artist": artist, "redistributable": True, "sourceType": "cleveland-museum",
+            })
+            if len(out) >= 30:
+                return out
+    return out
+
+
+def art_institute_candidates(school):
+    """Search Art Institute of Chicago public-domain artworks without an API key."""
+    api = "https://api.artic.edu/api/v1/artworks/search"
+    out = []
+    seen = set()
+    fields = "id,title,image_id,is_public_domain,artist_title,thumbnail,api_link"
+    for name in school_search_names(school):
+        params = {
+            "q": f'"{name}" campus university college library architecture',
+            "query[term][is_public_domain]": "true",
+            "limit": 50,
+            "fields": fields,
+        }
+        data = get(api + "?" + requests.compat.urlencode(params),
+                   headers={"AIC-User-Agent": "ClassIsland-UniversityWallpaper (https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-)"}).json()
+        for item in data.get("data", []):
+            title = str(item.get("title") or "")
+            description = str((item.get("thumbnail") or {}).get("alt_text") or "")
+            if item.get("is_public_domain") is not True:
+                continue
+            if not item.get("image_id") or not image_metadata_allowed(title, description):
+                continue
+            key = str(item.get("id") or item.get("image_id"))
+            if key in seen:
+                continue
+            seen.add(key)
+            image_url = f"https://www.artic.edu/iiif/2/{item['image_id']}/full/1686,/0/default.jpg"
+            out.append({
+                "title": title, "url": image_url,
+                "page": item.get("api_link") or f"https://www.artic.edu/artworks/{item.get('id')}",
+                "license": "Public domain", "licenseUrl": "https://www.artic.edu/about-us/terms-and-conditions",
+                "artist": str(item.get("artist_title") or ""),
+                "redistributable": True, "sourceType": "art-institute-chicago",
+            })
+            if len(out) >= 30:
+                return out
+    return out
+
+
 def monoroll_candidates(school):
     global _MONOROLL_CACHE
     if _MONOROLL_CACHE is None:
@@ -1146,7 +1225,7 @@ def main():
         stage_times={}
         stage_started=time.monotonic()
         text_future=submit_network(text_sources,s)
-        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,loc_candidates,flickr_candidates,europeana_candidates,smithsonian_candidates,monoroll_candidates)
+        source_functions=(official_candidates,commons_candidates,openverse_candidates,internet_archive_candidates,loc_candidates,cleveland_museum_candidates,art_institute_candidates,flickr_candidates,europeana_candidates,smithsonian_candidates,monoroll_candidates)
         source_futures=[submit_network(fn,s) for fn in source_functions]
         text=text_future.result()
         stage_times["text_seconds"]=round(time.monotonic()-stage_started,2)
