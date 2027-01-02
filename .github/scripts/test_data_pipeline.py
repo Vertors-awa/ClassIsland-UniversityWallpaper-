@@ -514,4 +514,17 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('ShowSpecialResourceDisclaimerAsync',page)
         self.assertIn('同意并继续',page)
 
+    def test_sample_collection_is_parallel_bounded_and_checkpointed(self):
+        source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        workflow=(ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
+        self.assertIn('TEST_MAX_IMAGE_DOWNLOADS_PER_SCHOOL = 12', source)
+        self.assertIn('5 if COLLECTION_TEST_MODE else 2', source)
+        self.assertIn('def write_checkpoint():', source)
+        self.assertIn('temporary.replace(path)', source)
+        self.assertIn('write_checkpoint()', source)
+        self.assertIn('"partial": len(diagnostics_snapshot) < len(schools)', source)
+        self.assertIn('timeout-minutes: 5', workflow)
+        self.assertIn('if: always()', workflow)
+        self.assertIn('if-no-files-found: warn', workflow)
+
 if __name__=='__main__': unittest.main()
