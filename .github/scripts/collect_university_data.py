@@ -263,8 +263,18 @@ def commons_candidates(school):
 
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
-    params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people', "license": "cc0,by,by-sa,pdm", "page_size": 30}
-    data = get(api + "?" + requests.compat.urlencode(params)).json()
+    params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
+              "license": "cc0,by,by-sa,pdm", "page_size": 30}
+    headers={}
+    client_id=os.environ.get("OPENVERSE_CLIENT_ID","").strip()
+    client_secret=os.environ.get("OPENVERSE_CLIENT_SECRET","").strip()
+    if client_id and client_secret:
+        token=requests.post("https://api.openverse.org/v1/auth_tokens/token/",
+            data={"client_id":client_id,"client_secret":client_secret,"grant_type":"client_credentials"},
+            headers={"User-Agent":HEADERS["User-Agent"]},timeout=(10,20))
+        token.raise_for_status()
+        headers["Authorization"]="Bearer "+token.json()["access_token"]
+    data=get(api + "?" + requests.compat.urlencode(params), headers=headers).json()
     out=[]
     for item in data.get("results",[]):
         title = " ".join([item.get("title",""), item.get("description","")])
@@ -280,6 +290,52 @@ def openverse_candidates(school):
                     "page":item.get("foreign_landing_url") or item.get("detail_url"),
                     "license":license_name,"licenseUrl":item.get("license_url",""),
                     "artist":artist,"redistributable":True,"sourceType":"openverse"})
+    return out
+
+def flickr_candidates(school):
+    api_key=os.environ.get("FLICKR_API_KEY","").strip()
+    if not api_key: return []
+    params={"method":"flickr.photos.search","api_key":api_key,"text":f'"{school["name"]}" campus university architecture',
+            "license":"4,5,9,10,11,12","content_type":1,"media":"photos","per_page":30,
+            "extras":"license,owner_name,url_l,url_o,o_width,o_height","format":"json","nojsoncallback":1}
+    data=get("https://www.flickr.com/services/rest/?"+requests.compat.urlencode(params)).json()
+    licenses={"4":"CC BY 2.0","5":"CC BY-SA 2.0","9":"CC0","10":"Public domain","11":"CC BY 4.0","12":"CC BY-SA 4.0"}
+    out=[]
+    for item in data.get("photos",{}).get("photo",[]):
+        title=item.get("title","")
+        if not image_metadata_allowed(title): continue
+        license_name=licenses.get(str(item.get("license","")),"")
+        image_url=item.get("url_o") or item.get("url_l")
+        if license_name not in LICENSES or not image_url: continue
+        if license_name.startswith(("CC BY","CC BY-SA")) and not item.get("ownername"): continue
+        photo_id=item.get("id",""); owner=item.get("owner","")
+        out.append({"title":title,"url":image_url,"page":f"https://www.flickr.com/photos/{owner}/{photo_id}/",
+                    "license":license_name,"licenseUrl":"https://www.flickr.com/creativecommons/",
+                    "artist":item.get("ownername",""),"redistributable":True,"sourceType":"flickr"})
+    return out
+
+def europeana_candidates(school):
+    api_key=os.environ.get("EUROPEANA_API_KEY","").strip()
+    if not api_key: return []
+    params={"wskey":api_key,"query":f'"{school["name"]}" campus university building',
+            "media":"true","thumbnail":"true","reusability":"open","rows":30,"profile":"standard"}
+    data=get("https://api.europeana.eu/record/v2/search.json?"+requests.compat.urlencode(params)).json()
+    allowed_rights={"http://creativecommons.org/publicdomain/zero/1.0/":"CC0",
+        "http://creativecommons.org/licenses/by/4.0/":"CC BY 4.0",
+        "http://creativecommons.org/licenses/by-sa/4.0/":"CC BY-SA 4.0",
+        "http://creativecommons.org/publicdomain/mark/1.0/":"Public domain"}
+    out=[]
+    for item in data.get("items",[]):
+        title=" ".join([item.get("title",[""])[0] if item.get("title") else "",
+                        item.get("dcDescription",[""])[0] if item.get("dcDescription") else ""])
+        if not image_metadata_allowed(title): continue
+        rights=(item.get("edmRights") or [""])[0]
+        license_name=allowed_rights.get(rights,"")
+        image_url=(item.get("edmIsShownBy") or item.get("edmPreview") or [""])[0]
+        if license_name not in LICENSES or not image_url: continue
+        out.append({"title":title,"url":image_url,"page":item.get("guid",""),
+                    "license":license_name,"licenseUrl":rights,"artist":"",
+                    "redistributable":True,"sourceType":"europeana"})
     return out
 
 _MONOROLL_CACHE = None
@@ -437,7 +493,7 @@ def main():
         stage_times={}
         stage_started=time.monotonic()
         text_future=submit_network(text_sources,s)
-        source_functions=(official_candidates,commons_candidates,openverse_candidates,monoroll_candidates)
+        source_functions=(official_candidates,commons_candidates,openverse_candidates,flickr_candidates,europeana_candidates,monoroll_candidates)
         source_futures=[submit_network(fn,s) for fn in source_functions]
         text=text_future.result()
         stage_times["text_seconds"]=round(time.monotonic()-stage_started,2)
@@ -452,11 +508,17 @@ def main():
         source_started=time.monotonic()
         candidates=[]
         source_errors=[]
+        source_statuses=[]
         for fn,future in zip(source_functions,source_futures):
             try:
-                candidates.extend(future.result())
+                source_items=future.result()
+                candidates.extend(source_items)
+                key_name="FLICKR_API_KEY" if fn.__name__=="flickr_candidates" else "EUROPEANA_API_KEY"
+                status="skipped-missing-api-key" if fn.__name__ in ("flickr_candidates","europeana_candidates") and not os.environ.get(key_name) else ("ok" if source_items else "empty")
+                source_statuses.append({"source":fn.__name__,"status":status,"candidateCount":len(source_items)})
             except Exception as exc:
-                source_errors.append({"source":fn.__name__,"error":str(exc)[:240]})
+                source_errors.append({"source":fn.__name__,"error":str(exc)[:500]})
+                source_statuses.append({"source":fn.__name__,"status":"error","candidateCount":0,"error":str(exc)[:500]})
         stage_times["candidate_sources_seconds"]=round(time.monotonic()-source_started,2)
         old=previous.get(sid,{})
         old_images=old.get("images",[])
@@ -529,7 +591,7 @@ def main():
                             "candidateCountsBySource":source_counts,"downloadCandidates":len(fresh_candidates),
                             "skippedDownloadCandidates":skipped_downloads,"qualifiedCount":len(gallery),
                             "textSources":text["sources"],"textSourceErrors":text_errors,
-                            "sourceErrors":source_errors,"stageTimes":stage_times,
+                            "sourceErrors":source_errors,"sourceStatuses":source_statuses,"stageTimes":stage_times,
                             "status":"ok" if gallery else "no-qualified-public-image"})
         with progress_lock:
             progress["completed"] += 1
@@ -579,7 +641,7 @@ def main():
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
         "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
         "imageSourceErrorsBySource":image_source_errors_by_source,
-        "candidateCountsBySource":source_totals,"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
+        "candidateCountsBySource":source_totals,"imageSourceStatusCounts":{status:sum(1 for school in diagnostics for source in school.get("sourceStatuses",[]) if source.get("status")==status) for status in sorted({source.get("status") for school in diagnostics for source in school.get("sourceStatuses",[])})},"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
 if __name__=="__main__": main()
