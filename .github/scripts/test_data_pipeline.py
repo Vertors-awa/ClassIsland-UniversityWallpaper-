@@ -404,6 +404,18 @@ class CatalogTests(unittest.TestCase):
                 self.assertIn(english_name, module.school_search_names({"name": school_name}))
         self.assertNotIn("National Tsing Hua University", module.school_search_names({"name": "清华大学"}))
 
+    def test_optional_image_sources_are_registered_and_license_gated(self):
+        source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
+        workflow = (ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
+        for name in ('flickr_candidates', 'europeana_candidates', 'smithsonian_candidates'):
+            self.assertIn(name, source)
+            self.assertIn(name, source[source.index('source_functions='):])
+        self.assertIn('FLICKR_API_KEY', workflow)
+        self.assertIn('EUROPEANA_API_KEY', workflow)
+        self.assertIn('SMITHSONIAN_API_KEY', workflow)
+        self.assertIn('"redistributable": True', source)
+        self.assertIn('license_name not in LICENSES', source)
+
     def test_visual_model_is_collection_only_and_never_changes_license_gate(self):
         source = (ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
         workflow = (ROOT/'.github/workflows/collect-university-data.yml').read_text(encoding='utf-8')
