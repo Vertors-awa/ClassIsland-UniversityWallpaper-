@@ -1,0 +1,91 @@
+name: Diagnose image source network
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Probe public image sources
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const dns = require('node:dns').promises;
+            const https = require('node:https');
+            const fs = require('node:fs');
+            const { performance } = require('node:perf_hooks');
+            const targets = {
+              openverse: 'https://api.openverse.org/v1/images/?q=university+campus&license=cc0%2Cby%2Cby-sa%2Cpdm&page_size=1',
+              'wikimedia-commons': 'https://commons.wikimedia.org/w/api.php?action=query&format=json&list=search&srsearch=university%20campus&srnamespace=6&srlimit=1',
+              'internet-archive': 'https://archive.org/advancedsearch.php?q=mediatype%3Aimage%20AND%20campus&fl%5B%5D=identifier&rows=1&page=1&output=json',
+              loc: 'https://www.loc.gov/photos/?q=university%20campus&fo=json&c=1',
+              'digital-commonwealth': 'https://www.digitalcommonwealth.org/search.json?q=university%20campus',
+              tsinghua: 'https://www.tsinghua.edu.cn/',
+              bit: 'https://www.bit.edu.cn/',
+              zju: 'https://www.zju.edu.cn/',
+              whu: 'https://www.whu.edu.cn/',
+              scu: 'https://www.scu.edu.cn/'
+            };
+            const headers = { 'User-Agent': 'ClassIsland-UniversityWallpaper/1.0 (+https://github.com/Vertors-awa/ClassIsland-UniversityWallpaper-/; network diagnostic)' };
+            async function probe(source, url) {
+              const host = new URL(url).hostname;
+              const row = { source, host, url };
+              try {
+                const start = performance.now();
+                const records = await dns.lookup(host, { all: true });
+                row.dns_ms = Math.round((performance.now() - start) * 10) / 10;
+                row.resolved_ips = [...new Set(records.map(x => x.address))].sort();
+              } catch (e) {
+                row.status = 'dns_error'; row.error = String(e); return row;
+              }
+              try {
+                const start = performance.now();
+                await new Promise((resolve, reject) => {
+                  const req = https.get(url, { headers, timeout: 15000 }, res => {
+                    row.status = 'http';
+                    row.http_status = res.statusCode;
+                    row.elapsed_ms = Math.round((performance.now() - start) * 10) / 10;
+                    row.final_host = new URL(res.responseUrl || url).hostname;
+                    row.content_type = res.headers['content-type'] || '';
+                    row.server = res.headers.server || '';
+                    row.retry_after = res.headers['retry-after'] || '';
+                    row.request_id = res.headers['x-request-id'] || res.headers['x-request-id'] || '';
+                    res.destroy(); resolve();
+                  });
+                  req.on('socket', socket => socket.once('secureConnect', () => {
+                    row.tls_ms = Math.round((performance.now() - start) * 10) / 10;
+                  }));
+                  req.on('timeout', () => req.destroy(new Error('request timeout')));
+                  req.on('error', reject);
+                });
+              } catch (e) {
+                row.status = row.tls_ms === undefined ? 'tls_or_http_error' : 'http_error';
+                row.error = String(e);
+              }
+              return row;
+            }
+            const results = [];
+            for (const [name, url] of Object.entries(targets)) {
+              const row = await probe(name, url);
+              results.push(row);
+              core.info(JSON.stringify(row));
+            }
+            fs.writeFileSync('network-diagnostics.json', JSON.stringify({
+              runner_os: process.platform,
+              node: process.version,
+              results
+            }, null, 2), 'utf8');
+      - name: Upload network diagnostics
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: network-diagnostics-${{ matrix.os }}
+          path: network-diagnostics.json
+          if-no-files-found: warn
+          retention-days: 7
