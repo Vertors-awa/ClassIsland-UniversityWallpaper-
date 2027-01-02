@@ -44,6 +44,32 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('EnablePersonalUseOfficialImages',campus)
         self.assertIn('? FindMonoRollImagesAsync',campus)
 
+    def test_wikipedia_match_requires_school_identity(self):
+        module=load_module(ROOT/'.github/scripts/collect_university_data.py','collector_wiki_test')
+        school='清华大学'
+        self.assertTrue(module.wiki_hit_is_relevant(school, {'title':'清华大学'}))
+        self.assertTrue(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学','snippet':'清华大学是中国的一所高等学校。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学校友会','snippet':'清华大学校友组织与活动。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'清华大学出版社','snippet':'出版图书与学术刊物。'
+        }))
+        self.assertFalse(module.wiki_hit_is_relevant(school, {
+            'title':'北京大学','snippet':'中国的一所大学。'
+        }))
+
+    def test_shared_image_metadata_filter(self):
+        module=load_module(ROOT/'.github/scripts/collect_university_data.py','collector_image_filter_test')
+        self.assertTrue(module.image_metadata_allowed('清华大学校园风景与图书馆'))
+        self.assertTrue(module.image_metadata_allowed('University campus landscape'))
+        self.assertFalse(module.image_metadata_allowed('清华大学毕业合影 校园'))
+        self.assertFalse(module.image_metadata_allowed('Campus crowd event'))
+        self.assertFalse(module.image_metadata_allowed('清华大学校徽'))
+        self.assertFalse(module.image_metadata_allowed('random landscape'))
+
     def test_plugin_has_no_bundled_model_runtime(self):
         project=(ROOT/'ClassIsland.UniversityWallpaper.csproj').read_text(encoding='utf-8')
         transition=(ROOT/'Services/WallpaperTransitionService.cs').read_text(encoding='utf-8')
