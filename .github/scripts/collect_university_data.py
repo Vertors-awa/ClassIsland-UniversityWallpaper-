@@ -12,7 +12,8 @@ from io import BytesIO
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
-BLOCK = re.compile(r"二维码|校徽|校标|logo|emblem|crest|poster|海报|招生宣传|宣传册|宣传图|截图|screenshot|banner|广告|招生简章|宣传片", re.I)
+BLOCK = re.compile(r"二维码|qr(?:[-_ ]?code)?|校徽|校标|logo|emblem|crest|截图|screenshot", re.I)
+PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广告|招生简章|宣传片|promotion|promotional|admission", re.I)
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|campus|university|college|building|library", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
@@ -166,6 +167,44 @@ def monoroll_candidates(school):
             any(w in x["title"].lower() for w in institution) and
             (school["name"].lower() in x["title"].lower() or any(w in x["title"].lower() for w in campus))][:10]
 
+def quality_score(item):
+    width=int(item.get("width",0)); height=int(item.get("height",0))
+    pixels=width*height
+    resolution=min(1.0,pixels/(1920*1080))*65
+    ratio=width/max(1,height)
+    aspect=15 if 1.45 <= ratio <= 2.0 else (8 if 1.2 <= ratio <= 2.2 else 0)
+    source=10 if item.get("sourceType")=="wikimedia-commons" else (8 if item.get("sourceType")=="openverse" else 5)
+    penalty=15 if PROMO.search(item.get("title","")) else 0
+    return max(0,min(100,int(resolution+aspect+source-penalty)))
+
+def validate_existing_image(path, item):
+    if BLOCK.search(item.get("title","")) or item.get("license") not in LICENSES: return False
+    try:
+        payload=path.read_bytes()
+        if item.get("sha256") and hashlib.sha256(payload).hexdigest()!=item["sha256"]: return False
+        if item.get("filterVersion")=="campus-filter-v2": return True
+        image=Image.open(BytesIO(payload)); image.verify()
+        image=Image.open(BytesIO(payload)); width,height=image.size
+        if width<320 or height<180: return False
+        if image.mode in ("RGBA","LA"):
+            alpha=image.getchannel("A")
+            transparent=sum(1 for value in alpha.resize((64,64)).getdata() if value<32)/4096
+            if transparent>0.12 and 0.72<=width/max(1,height)<=1.35: return False
+        rgb=image.convert("RGB")
+        try:
+            import cv2, numpy as np
+            if cv2.QRCodeDetector().detect(np.array(rgb))[0]: return False
+        except ImportError: pass
+        try:
+            import pytesseract
+            data=pytesseract.image_to_data(rgb,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT)
+            words=[w.strip() for w,conf in zip(data.get("text",[]),data.get("conf",[])) if w.strip() and float(conf)>=45]
+            if len(words)>=48 and sum(len(w) for w in words)>=180: return False
+        except Exception: pass
+        return True
+    except Exception:
+        return False
+
 def inspect_download(candidate, school, dest):
     if not candidate.get("redistributable"): return None
     url=candidate.get("url","")
@@ -202,7 +241,8 @@ def inspect_download(candidate, school, dest):
         path=dest/(source_digest+".jpg"); image.save(path,"JPEG",quality=92,optimize=True)
         file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
         candidate.update({"id":source_digest[:20],"file":str(path.relative_to(ROOT)).replace("\\","/"),
-                          "sourceSha256":source_digest,"sha256":file_digest,"bytes":path.stat().st_size,"width":w,"height":h})
+                          "sourceSha256":source_digest,"sha256":file_digest,"bytes":path.stat().st_size,"width":w,"height":h,
+                          "qualityScore":quality_score({**candidate,"width":w,"height":h}),"filterVersion":"campus-filter-v2"})
         return candidate
     except Exception:
         return None
@@ -235,10 +275,11 @@ def main():
         old=previous.get(sid,{})
         old_images=old.get("images",[])
         selected={}
+        old_urls=set()
         for old_item in old_images:
             if not old_item.get("redistributable"): continue
             old_file = (previous_root / old_item.get("file","")) if previous_root else None
-            if old_file and old_file.is_file():
+            if old_file and old_file.is_file() and validate_existing_image(old_file,old_item):
                 local_file = images / old_file.name
                 local_file.parent.mkdir(parents=True,exist_ok=True)
                 if not local_file.exists(): shutil.copy2(old_file,local_file)
@@ -246,6 +287,9 @@ def main():
                 retained["file"]=str(local_file.relative_to(ROOT)).replace("\\","/")
                 retained["sourceSha256"]=retained.get("sourceSha256") or retained.get("sha256","")
                 retained["sha256"]=hashlib.sha256(local_file.read_bytes()).hexdigest()
+                retained["qualityScore"]=retained.get("qualityScore",quality_score(retained))
+                retained["filterVersion"]="campus-filter-v2"
+                old_urls.add(retained.get("url",""))
                 for key in ("subjectFile","maskFile"):
                     if retained.get(key):
                         old_sidecar=previous_root/retained[key]
@@ -254,12 +298,23 @@ def main():
                             if not new_sidecar.exists(): shutil.copy2(old_sidecar,new_sidecar)
                             retained[key]=str(new_sidecar.relative_to(ROOT)).replace("\\","/")
                 selected[retained["id"]]=retained
+        new_selected={}
+        fresh_candidates=[x for x in candidates if x.get("redistributable") and x.get("url") not in old_urls]
         with ThreadPoolExecutor(max_workers=6) as pool:
-            futures=[pool.submit(inspect_download,c,s,images) for c in candidates]
+            futures=[pool.submit(inspect_download,c,s,images) for c in fresh_candidates]
             for f in as_completed(futures):
                 item=f.result()
-                if item: selected[item["id"]]=item
-        gallery=sorted(selected.values(),key=lambda x:(x.get("sourceType")!="wikimedia-commons",-(x.get("width",0)*x.get("height",0))))[:10]
+                if item and item["id"] not in selected: new_selected[item["id"]]=item
+        gallery=sorted(selected.values(),key=lambda x:x.get("qualityScore",0),reverse=True)[:10]
+        for item in sorted(new_selected.values(),key=lambda x:x.get("qualityScore",0),reverse=True):
+            if len(gallery)<10:
+                gallery.append(item)
+                continue
+            lowest=min(gallery,key=lambda x:x.get("qualityScore",0))
+            if item.get("qualityScore",0)>lowest.get("qualityScore",0)+12:
+                gallery.remove(lowest)
+                gallery.append(item)
+        gallery=sorted(gallery,key=lambda x:x.get("qualityScore",0),reverse=True)
         # Keep unlicensed source references separate; never package their image bytes.
         personal=[x for x in candidates if not x.get("redistributable")][:100]
         if personal: personal_records.append({"id":sid,"name":s["name"],"location":s.get("location") or "", "projects":s.get("projects",[]), "candidates":personal})

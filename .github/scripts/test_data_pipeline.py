@@ -15,11 +15,13 @@ class CatalogTests(unittest.TestCase):
 
     def test_filter_and_source_coverage(self):
         source=(ROOT/'.github/scripts/collect_university_data.py').read_text(encoding='utf-8')
-        for keyword in ('二维码','校徽','校标','logo','Public domain','CC BY-SA','pytesseract'):
+        for keyword in ('二维码','校徽','校标','logo','Public domain','CC BY-SA','pytesseract','PROMO =','qualityScore','filterVersion'):
             self.assertIn(keyword,source)
         for source_name in ('openverse_candidates','commons_candidates','monoroll_candidates','official_candidates'):
             self.assertIn(source_name,source)
         self.assertIn('"personalUseCatalog"',source)
+        self.assertIn('validate_existing_image',source)
+        self.assertIn('+12',source)
         campus=(ROOT/'Services/CampusContentService.cs').read_text(encoding='utf-8')
         self.assertIn('EnablePersonalUseOfficialImages',campus)
         self.assertIn('? FindMonoRollImagesAsync',campus)

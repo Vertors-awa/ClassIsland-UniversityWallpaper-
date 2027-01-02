@@ -223,11 +223,15 @@ public sealed class WallpaperTransitionService
         var sourceHash = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(sourcePath)));
         var metadataHash = File.Exists(metadataPath)
             ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(metadataPath))) : "no-metadata";
+        var subjectPath = Path.Combine(Path.GetDirectoryName(sourcePath) ?? "",
+            Path.GetFileNameWithoutExtension(sourcePath) + ".subject.png");
+        var subjectHash = File.Exists(subjectPath)
+            ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(subjectPath))) : "no-subject";
         var settingKey = string.Join("|", "render-v3", _settings.Data.TextPositionLocked, _settings.Data.TextLayoutMode,
             _settings.Data.ManualTextPositionX.ToString("F4", System.Globalization.CultureInfo.InvariantCulture),
             _settings.Data.ManualTextPositionY.ToString("F4", System.Globalization.CultureInfo.InvariantCulture),
             _settings.Data.GlassStrength);
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceHash + "|" + metadataHash + "|" + settingKey)))[..20].ToLowerInvariant();
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sourceHash + "|" + metadataHash + "|" + subjectHash + "|" + settingKey)))[..20].ToLowerInvariant();
         var output = Path.Combine(_finalFolder, Path.GetFileNameWithoutExtension(sourcePath) + "-" + key + ".jpg");
         if (File.Exists(output) && new FileInfo(output).Length > 0) return output;
 
