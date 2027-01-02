@@ -444,7 +444,23 @@ public sealed class WallpaperTransitionService
         var bitmap = new BitmapImage();
         bitmap.BeginInit(); bitmap.UriSource = new Uri(path); bitmap.CacheOption = BitmapCacheOption.OnLoad;
         bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache; bitmap.EndInit(); bitmap.Freeze();
-        return bitmap;
+        const double targetAspect = 16.0 / 9.0;
+        var sourceAspect = bitmap.PixelWidth / (double)Math.Max(1, bitmap.PixelHeight);
+        BitmapSource result = bitmap;
+        if (sourceAspect > targetAspect)
+        {
+            var cropWidth = Math.Max(1, (int)Math.Round(bitmap.PixelHeight * targetAspect));
+            var x = Math.Max(0, (bitmap.PixelWidth - cropWidth) / 2);
+            result = new CroppedBitmap(bitmap, new Int32Rect(x, 0, cropWidth, bitmap.PixelHeight));
+        }
+        else if (sourceAspect < targetAspect)
+        {
+            var cropHeight = Math.Max(1, (int)Math.Round(bitmap.PixelWidth / targetAspect));
+            var y = Math.Max(0, (bitmap.PixelHeight - cropHeight) / 2);
+            result = new CroppedBitmap(bitmap, new Int32Rect(0, y, bitmap.PixelWidth, cropHeight));
+        }
+        if (result.CanFreeze) result.Freeze();
+        return result;
     }
 
     private static void SaveJpeg(BitmapSource bitmap, string path)

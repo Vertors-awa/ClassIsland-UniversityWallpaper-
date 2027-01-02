@@ -146,3 +146,12 @@ HTTP/HTTPS 地址及重定向目标均需验证；拒绝本机、内网、链路
 - 图片分辨率不再固定要求 1200×675 或固定横向比例。低于 320×180 的无效小图仍会跳过；其余图片按原图分辨率、比例及文字长度自适应裁切和文字字号。
 - 高校介绍使用“学校概况、办学与发展、高校类别、所在地、官方资料”等百科式分段布局。合并目录时优先保留更完整的简介；只展示已采集到的事实字段，不凭空补写建校年份、院系或排名。
 - 主体分割由 GitHub Actions 资源处理工作流预生成；插件端不再携带模型或 ONNX Runtime。主体 PNG 与 Mask 随资源包分发，缺少主体素材时自动回退普通淡化。
+
+
+## Automated data and subject pipeline
+
+- .github/workflows/collect-university-data.yml scans the 112-school catalogue, collects Baidu Baike and official-site text, and screens official-site references plus openly licensed Wikimedia Commons and Openverse images.
+- MonoRoll and undocumented official-site images are retained as personal-use source metadata only; they are never copied into public release archives. The plugin option for personal-use-only sources is off by default.
+- .github/workflows/process-subjects.yml creates U²-NetP foreground layers and masks in GitHub Actions. The plugin consumes the precomputed assets and does not package an ONNX model.
+- Each university is published as a separate ZIP asset with a SHA-256 digest. The plugin downloads a university package on demand and reuses it until the digest changes.
+- Text metadata remains separate from the source image; the plugin renders it as independent animated layers.

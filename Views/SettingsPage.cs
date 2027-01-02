@@ -96,6 +96,7 @@ public sealed class SettingsPage : SettingsPageBase
         personalOfficialSwitch.IsCheckedChanged += (_, _) =>
         {
             _settings.Data.EnablePersonalUseOfficialImages = personalOfficialSwitch.IsChecked ?? false;
+            if (_settings.Data.EnablePersonalUseOfficialImages) _settings.Data.UsePersonalUseSourcesNextRefresh = true;
             _settings.Save();
             _status.Text = _settings.Data.EnablePersonalUseOfficialImages
                 ? "已允许从公开的高校官网及省级招考平台提取校园图片；仅保存在本机作为个人壁纸，不会上传或再分发。仍会跳过页面明确禁止下载/转载的内容，并保留来源记录。"

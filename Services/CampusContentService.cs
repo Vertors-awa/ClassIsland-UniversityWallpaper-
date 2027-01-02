@@ -92,29 +92,20 @@ public sealed class CampusContentService
 
         try
         {
-            var published = await _publishedResources.GetNextWallpaperAsync(cancellationToken);
-            if (published is not null)
+            var personalSettings = _customSources.Settings.Data;
+            var usePersonalSources = personalSettings.EnablePersonalUseOfficialImages &&
+                personalSettings.UsePersonalUseSourcesNextRefresh;
+            if (personalSettings.EnablePersonalUseOfficialImages)
             {
-                ActivateResource(published.ResourceId, published.ImagePath, published.MetadataPath);
-                report.UniversityCount = 112;
-                report.UniversitiesTried = 112;
-                report.ImagesFound = 1;
-                report.Succeeded = true;
-                report.UniversityName = published.UniversityName;
-                report.UniversityLocation = published.Location;
-                report.UniversityDescription = published.Description;
-                report.ImageTitle = published.Title;
-                report.ImageSource = published.SourcePage;
-                report.License = published.License;
-                report.Artist = published.Artist;
-                report.Credit = $"{published.Title} · {published.Artist} · {published.License}";
-                report.AttributionRequired = published.License.Contains("BY", StringComparison.OrdinalIgnoreCase);
-                report.WallpaperPath = published.ImagePath;
-                report.MetadataSaved = File.Exists(published.MetadataPath);
-                report.SourceDiagnostics.Add(_publishedResources.Status);
-                report.SourceDiagnostics.Add("已从预制高校图库选择一张图片；后续刷新将轮换图库资源。");
-                report.CompletedAtUtc = DateTime.UtcNow;
-                return published.ImagePath;
+                personalSettings.UsePersonalUseSourcesNextRefresh = !personalSettings.UsePersonalUseSourcesNextRefresh;
+                _customSources.Settings.Save();
+            }
+
+            if (!usePersonalSources)
+            {
+                var publishedPath = ApplyPublishedResource(
+                    await _publishedResources.GetNextWallpaperAsync(cancellationToken), report);
+                if (publishedPath is not null) return publishedPath;
             }
 
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
@@ -188,6 +179,12 @@ public sealed class CampusContentService
 
             if (discovered.Count == 0)
             {
+                if (usePersonalSources)
+                {
+                    var publishedFallback = ApplyPublishedResource(
+                        await _publishedResources.GetNextWallpaperAsync(cancellationToken), report);
+                    if (publishedFallback is not null) return publishedFallback;
+                }
                 report.FailureReason = $"已完整遍历 {report.UniversitiesTried}/{report.UniversityCount} 所高校及其启用来源，但没有图片通过相关性、许可、安全、下载和解码校验。旧壁纸保持不变。";
                 return null;
             }
@@ -207,7 +204,7 @@ public sealed class CampusContentService
                 var pendingMetadata = metadataPath + ".tmp";
                 try
                 {
-                    var imageResolutionScale = ComposeWallpaper(selected.ImagePath, pendingImage, school, image);
+                    var imageResolutionScale = CopyImageForWallpaper(selected.ImagePath, pendingImage);
                     var metadata = JsonSerializer.Serialize(new
                     {
                         ResourceId = resourceId,
@@ -276,7 +273,32 @@ public sealed class CampusContentService
         return null;
     }
 
-        private void ActivateResource(string resourceId, string imagePath, string metadataPath)
+        private string? ApplyPublishedResource(PublishedWallpaper? published, CampusResourceRefreshReport report)
+    {
+        if (published is null) return null;
+        ActivateResource(published.ResourceId, published.ImagePath, published.MetadataPath);
+        report.UniversityCount = 112;
+        report.UniversitiesTried = 112;
+        report.ImagesFound = 1;
+        report.Succeeded = true;
+        report.UniversityName = published.UniversityName;
+        report.UniversityLocation = published.Location;
+        report.UniversityDescription = published.Description;
+        report.ImageTitle = published.Title;
+        report.ImageSource = published.SourcePage;
+        report.License = published.License;
+        report.Artist = published.Artist;
+        report.Credit = $"{published.Title} · {published.Artist} · {published.License}";
+        report.AttributionRequired = published.License.Contains("BY", StringComparison.OrdinalIgnoreCase);
+        report.WallpaperPath = published.ImagePath;
+        report.MetadataSaved = File.Exists(published.MetadataPath);
+        report.SourceDiagnostics.Add(_publishedResources.Status);
+        report.SourceDiagnostics.Add("已从预制高校图库选择一张图片；后续刷新将轮换图库资源。");
+        report.CompletedAtUtc = DateTime.UtcNow;
+        return published.ImagePath;
+    }
+
+    private void ActivateResource(string resourceId, string imagePath, string metadataPath)
     {
         string? previousFileName = null;
         if (File.Exists(_activeManifestFile))
@@ -1239,6 +1261,31 @@ public sealed class CampusContentService
         thread.Start();
         thread.Join();
         if (failure is not null) throw new InvalidDataException("图片格式或分辨率校验失败。", failure);
+    }
+
+    private static double CopyImageForWallpaper(string imagePath, string outputPath)
+    {
+        var decoder = BitmapDecoder.Create(new Uri(Path.GetFullPath(imagePath)),
+            BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
+        if (decoder.Frames.Count == 0) throw new InvalidDataException("图片没有可解码帧。");
+        BitmapSource source = decoder.Frames[0];
+        const double targetAspect = 16.0 / 9.0;
+        var aspect = source.PixelWidth / (double)Math.Max(1, source.PixelHeight);
+        if (aspect > targetAspect)
+        {
+            var cropWidth = Math.Max(1, (int)Math.Round(source.PixelHeight * targetAspect));
+            source = new CroppedBitmap(source, new Int32Rect(Math.Max(0, (source.PixelWidth - cropWidth) / 2), 0, cropWidth, source.PixelHeight));
+        }
+        else if (aspect < targetAspect)
+        {
+            var cropHeight = Math.Max(1, (int)Math.Round(source.PixelWidth / targetAspect));
+            source = new CroppedBitmap(source, new Int32Rect(0, Math.Max(0, (source.PixelHeight - cropHeight) / 2), source.PixelWidth, cropHeight));
+        }
+        var converted = new FormatConvertedBitmap(source, PixelFormats.Bgr24, null, 0);
+        var encoder = new JpegBitmapEncoder { QualityLevel = 94 };
+        encoder.Frames.Add(BitmapFrame.Create(converted));
+        using (var stream = File.Create(outputPath)) encoder.Save(stream);
+        return Math.Clamp(Math.Min(source.PixelWidth / 1920.0, source.PixelHeight / 1080.0), 0.5, 2.0);
     }
 
     private static double ComposeWallpaper(string imagePath, string outputPath, University school, LicensedImage image)

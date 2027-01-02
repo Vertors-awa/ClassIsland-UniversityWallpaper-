@@ -219,8 +219,22 @@ public sealed class PublishedResourceService : BackgroundService
                 using var existing = JsonDocument.Parse(await File.ReadAllTextAsync(marker, cancellationToken));
                 if (ReadString(existing.RootElement, "sha256").Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
                 {
-                    var allPresent = school.GetProperty("images").EnumerateArray()
-                        .All(image => File.Exists(ResolvePackagePath(destination, ReadString(image, "packageImagePath"))));
+                    var allPresent = true;
+                    foreach (var image in school.GetProperty("images").EnumerateArray())
+                    {
+                        try
+                        {
+                            VerifyFileHash(ResolvePackagePath(destination, ReadString(image, "packageImagePath")),
+                                ReadString(image, "sha256"), schoolId);
+                            var subjectRelative = ReadString(image, "packageSubjectPath");
+                            if (!string.IsNullOrWhiteSpace(subjectRelative))
+                                VerifyFileHash(ResolvePackagePath(destination, subjectRelative), ReadString(image, "subjectSha256"), schoolId);
+                            var maskRelative = ReadString(image, "packageMaskPath");
+                            if (!string.IsNullOrWhiteSpace(maskRelative))
+                                VerifyFileHash(ResolvePackagePath(destination, maskRelative), ReadString(image, "maskSha256"), schoolId);
+                        }
+                        catch { allPresent = false; break; }
+                    }
                     if (allPresent) return destination;
                 }
             }
@@ -254,8 +268,16 @@ public sealed class PublishedResourceService : BackgroundService
             foreach (var image in school.GetProperty("images").EnumerateArray())
             {
                 var relative = ReadString(image, "packageImagePath");
-                if (!File.Exists(ResolvePackagePath(stage, relative)))
+                var imagePath = ResolvePackagePath(stage, relative);
+                if (!File.Exists(imagePath))
                     throw new InvalidDataException($"高校资源包缺少图片：{schoolId}/{relative}");
+                VerifyFileHash(imagePath, ReadString(image, "sha256"), schoolId);
+                var subjectRelative = ReadString(image, "packageSubjectPath");
+                if (!string.IsNullOrWhiteSpace(subjectRelative))
+                    VerifyFileHash(ResolvePackagePath(stage, subjectRelative), ReadString(image, "subjectSha256"), schoolId);
+                var maskRelative = ReadString(image, "packageMaskPath");
+                if (!string.IsNullOrWhiteSpace(maskRelative))
+                    VerifyFileHash(ResolvePackagePath(stage, maskRelative), ReadString(image, "maskSha256"), schoolId);
             }
             await File.WriteAllTextAsync(Path.Combine(stage, ".package-manifest.json"),
                 JsonSerializer.Serialize(new { sha256 = expectedHash, sizeBytes = expectedSize, cachedAtUtc = DateTime.UtcNow }), cancellationToken);
@@ -279,6 +301,15 @@ public sealed class PublishedResourceService : BackgroundService
             if (Directory.Exists(stage)) Directory.Delete(stage, true);
             if (File.Exists(temporaryZip)) File.Delete(temporaryZip);
         }
+    }
+
+    private static void VerifyFileHash(string path, string expectedHash, string schoolId)
+    {
+        if (!File.Exists(path)) throw new InvalidDataException($"高校资源包文件缺失：{schoolId}/{Path.GetFileName(path)}");
+        if (string.IsNullOrWhiteSpace(expectedHash)) return;
+        var actual = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+        if (!actual.Equals(expectedHash, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"高校资源文件 SHA-256 校验失败：{schoolId}/{Path.GetFileName(path)}");
     }
 
     private void CopyOptionalPackageAsset(JsonElement image, string packageFolder, string propertyName, string destination)

@@ -73,14 +73,18 @@ def official_candidates(school):
     urls = list(school.get("officialImagePages") or [])
     if school.get("officialHomepage"): urls.insert(0, school["officialHomepage"])
     found = []
+    prohibited = ("禁止转载", "禁止下载", "未经许可不得使用", "不得转载", "禁止复制")
     for page in dict.fromkeys(urls):
         try:
             soup = BeautifulSoup(get(page).text, "html.parser")
+            page_text = soup.get_text(" ", strip=True)
+            if any(term in page_text for term in prohibited): continue
             for img in soup.find_all("img"):
                 src = img.get("data-src") or img.get("src") or img.get("data-original")
                 if not src: continue
                 title = " ".join([img.get("alt",""), img.get("title",""), Path(urlparse(src).path).name])
                 if BLOCK.search(title): continue
+                if not CAMPUS.search(title) and school["name"] not in title: continue
                 found.append({"title":title or school["name"]+" 校园图片","url":urljoin(page,src),"page":page,
                               "license":"undocumented","redistributable":False,"sourceType":"official-site"})
         except Exception:
@@ -104,10 +108,63 @@ def commons_candidates(school):
         license_name=meta.get("LicenseShortName",{}).get("value","")
         artist=BeautifulSoup(meta.get("Artist",{}).get("value",""),"html.parser").get_text(" ",strip=True)
         if license_name not in LICENSES: continue
-        if license_name.startswith(("CC-BY","CC-BY-SA")) and not artist: continue
+        if license_name.startswith(("CC BY","CC BY-SA")) and not artist: continue
         out.append({"title":title,"url":info.get("thumburl") or info.get("url"),"page":info.get("descriptionurl"),
                     "license":license_name,"licenseUrl":meta.get("LicenseUrl",{}).get("value",""),"artist":artist,"redistributable":True,"sourceType":"wikimedia-commons"})
     return out
+
+def openverse_candidates(school):
+    api = "https://api.openverse.org/v1/images/"
+    params = {"q": f'"{school["name"]}" campus', "license": "cc0,by,by-sa,pdm", "page_size": 30}
+    try:
+        data = get(api + "?" + requests.compat.urlencode(params)).json()
+    except Exception:
+        return []
+    out=[]
+    for item in data.get("results",[]):
+        title = " ".join([item.get("title",""), item.get("description","")])
+        if BLOCK.search(title) or not CAMPUS.search(title): continue
+        license_code=item.get("license","").lower()
+        version=item.get("license_version") or "4.0"
+        license_name={"cc0":"CC0","pdm":"Public domain","by":f"CC BY {version}","by-sa":f"CC BY-SA {version}"}.get(license_code,"")
+        if license_name not in LICENSES: continue
+        artist=item.get("creator") or ""
+        if license_code in ("by","by-sa") and not artist: continue
+        out.append({"title":item.get("title") or school["name"]+" campus photo",
+                    "url":item.get("url") or item.get("thumbnail"),
+                    "page":item.get("foreign_landing_url") or item.get("detail_url"),
+                    "license":license_name,"licenseUrl":item.get("license_url",""),
+                    "artist":artist,"redistributable":True,"sourceType":"openverse"})
+    return out
+
+_MONOROLL_CACHE = None
+def monoroll_candidates(school):
+    global _MONOROLL_CACHE
+    if _MONOROLL_CACHE is None:
+        try:
+            module=get("https://exam.thisis.host/monoroll.js").text
+            if "galleryCollections" not in module or "https://ooo.0x0.ooo/202" not in module:
+                _MONOROLL_CACHE=[]
+            else:
+                gallery=get("https://exam.thisis.host/config/gallery.js").text
+                matches=re.finditer(r'\[\s*"(?P<author>(?:\\.|[^"])*)"\s*,\s*"(?P<name>(?:\\.|[^"])*)"\s*,\s*"(?P<path>(?:\\.|[^"])*)"\s*\]',gallery)
+                _MONOROLL_CACHE=[]
+                for match in matches:
+                    author=json.loads('"' + match.group("author") + '" ')
+                    name=json.loads('"' + match.group("name") + '" ')
+                    path=json.loads('"' + match.group("path") + '" ')
+                    if author and name and re.fullmatch(r"2/\d{2}/\d{2}/[A-Za-z0-9]+",path):
+                        _MONOROLL_CACHE.append({"title":name,"url":"https://ooo.0x0.ooo/202"+path+".jpg",
+                            "page":"https://thisis.host/monoroll/","license":"CC BY-NC-SA 4.0",
+                            "licenseUrl":"https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh",
+                            "artist":author,"redistributable":False,"sourceType":"monoroll"})
+        except Exception:
+            _MONOROLL_CACHE=[]
+    institution=("大学","学院","高校","university","college","institute")
+    campus=("校园","校门","操场","教学楼","图书馆","宿舍","校区","campus","building","library","dormitory","gate","hall")
+    return [x for x in _MONOROLL_CACHE if any(w in x["title"].lower() for w in campus) and
+            any(w in x["title"].lower() for w in institution) and
+            (school["name"].lower() in x["title"].lower() or any(w in x["title"].lower() for w in campus))][:10]
 
 def inspect_download(candidate, school, dest):
     if not candidate.get("redistributable"): return None
@@ -116,20 +173,36 @@ def inspect_download(candidate, school, dest):
     try:
         raw=get(url, timeout=30).content
         if len(raw)>20*1024*1024: return None
-        image=Image.open(BytesIO(raw)); image.verify()
-        image=Image.open(BytesIO(raw)).convert("RGB")
-        w,h=image.size
+        original=Image.open(BytesIO(raw))
+        original.verify()
+        original=Image.open(BytesIO(raw))
+        w,h=original.size
         if w<320 or h<180: return None
+        if original.mode in ("RGBA","LA"):
+            alpha=original.getchannel("A")
+            transparent=sum(1 for value in alpha.resize((64,64)).getdata() if value < 32) / 4096
+            if transparent > 0.12 and 0.72 <= w/max(1,h) <= 1.35: return None
+        image=original.convert("RGB")
+        # OCR rejects text-dense posters/screenshots while retaining ordinary campus signage.
+        try:
+            import pytesseract
+            data=pytesseract.image_to_data(image,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT)
+            words=[word.strip() for word,confidence in zip(data.get("text",[]),data.get("conf",[]))
+                   if word.strip() and float(confidence) >= 45]
+            if len(words) >= 48 and sum(len(word) for word in words) >= 180: return None
+        except Exception:
+            pass
         # QR detection is an additional hard rejection when OpenCV is available.
         try:
             import cv2, numpy as np
             detector=cv2.QRCodeDetector()
             if detector.detect(np.array(image))[0]: return None
         except ImportError: pass
-        digest=hashlib.sha256(raw).hexdigest()
-        path=dest/(digest+".jpg"); image.save(path,"JPEG",quality=92,optimize=True)
-        candidate.update({"id":digest[:20],"file":str(path.relative_to(ROOT)).replace("\\","/"),
-                          "sha256":digest,"bytes":path.stat().st_size,"width":w,"height":h})
+        source_digest=hashlib.sha256(raw).hexdigest()
+        path=dest/(source_digest+".jpg"); image.save(path,"JPEG",quality=92,optimize=True)
+        file_digest=hashlib.sha256(path.read_bytes()).hexdigest()
+        candidate.update({"id":source_digest[:20],"file":str(path.relative_to(ROOT)).replace("\\","/"),
+                          "sourceSha256":source_digest,"sha256":file_digest,"bytes":path.stat().st_size,"width":w,"height":h})
         return candidate
     except Exception:
         return None
@@ -139,16 +212,26 @@ def main():
     schools=load_schools(); stage=DATA/"staging"; stage.mkdir(parents=True,exist_ok=True)
     previous={}
     previous_root=Path(args.previous_dir) if args.previous_dir else None
+    if previous_root and (previous_root/"index.json").exists():
+        shutil.copy2(previous_root/"index.json",stage/"previous-index.json")
     if args.previous_dir:
         p=Path(args.previous_dir)/"index.json"
         if p.exists():
             try: previous={x["id"]:x for x in json.loads(p.read_text("utf-8")).get("universities",[])}
             except Exception: pass
-    diagnostics=[]; records=[]
+    diagnostics=[]; records=[]; personal_records=[]
     def collect(s):
         sid=s["id"]; out=DATA/"universities"/sid; images=out/"images"; images.mkdir(parents=True,exist_ok=True)
         text=text_sources(s)
-        candidates=official_candidates(s)+commons_candidates(s)
+        if previous_root:
+            old_description=previous_root/"wallpaper-data"/"universities"/sid/"description.json"
+            if old_description.is_file():
+                try:
+                    cached=json.loads(old_description.read_text("utf-8"))
+                    if cached.get("concise")==text.get("concise") and cached.get("full")==text.get("full"):
+                        text=cached
+                except Exception: pass
+        candidates=official_candidates(s)+commons_candidates(s)+openverse_candidates(s)+monoroll_candidates(s)
         old=previous.get(sid,{})
         old_images=old.get("images",[])
         selected={}
@@ -161,6 +244,8 @@ def main():
                 if not local_file.exists(): shutil.copy2(old_file,local_file)
                 retained=dict(old_item)
                 retained["file"]=str(local_file.relative_to(ROOT)).replace("\\","/")
+                retained["sourceSha256"]=retained.get("sourceSha256") or retained.get("sha256","")
+                retained["sha256"]=hashlib.sha256(local_file.read_bytes()).hexdigest()
                 for key in ("subjectFile","maskFile"):
                     if retained.get(key):
                         old_sidecar=previous_root/retained[key]
@@ -168,15 +253,16 @@ def main():
                             new_sidecar=images/old_sidecar.name
                             if not new_sidecar.exists(): shutil.copy2(old_sidecar,new_sidecar)
                             retained[key]=str(new_sidecar.relative_to(ROOT)).replace("\\","/")
-                selected[retained["sha256"]]=retained
+                selected[retained["id"]]=retained
         with ThreadPoolExecutor(max_workers=6) as pool:
             futures=[pool.submit(inspect_download,c,s,images) for c in candidates]
             for f in as_completed(futures):
                 item=f.result()
-                if item: selected[item["sha256"]]=item
+                if item: selected[item["id"]]=item
         gallery=sorted(selected.values(),key=lambda x:(x.get("sourceType")!="wikimedia-commons",-(x.get("width",0)*x.get("height",0))))[:10]
         # Keep unlicensed source references separate; never package their image bytes.
         personal=[x for x in candidates if not x.get("redistributable")][:100]
+        if personal: personal_records.append({"id":sid,"name":s["name"],"location":s.get("location") or "", "projects":s.get("projects",[]), "candidates":personal})
         text_path=out/"description.json"; text_path.write_text(json.dumps(text,ensure_ascii=False,indent=2),"utf-8")
         (out/"metadata.json").write_text(json.dumps({"id":sid,"name":s["name"],"projects":s.get("projects",[]),
             "personalUseCandidates":personal,"imageCount":len(gallery)},ensure_ascii=False,indent=2),"utf-8")
@@ -188,7 +274,7 @@ def main():
                             "images":gallery})
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(collect,schools))
-    index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records}
+    index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records,"personalUseCatalog":personal_records}
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
     (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")

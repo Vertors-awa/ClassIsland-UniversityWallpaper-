@@ -25,13 +25,22 @@ jobs:
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: wallpaper-data
+      - name: Restore previous resources for manual run
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p previous
+          gh release download wallpaper-data-latest --dir previous || true
+          python .github/scripts/restore_previous_release.py previous previous/unpacked
       - name: Run collector for manual processing
         if: github.event_name == 'workflow_dispatch'
         run: |
-          pip install requests beautifulsoup4 pillow opencv-python-headless
-          python .github/scripts/collect_university_data.py
+          sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
+          pip install requests beautifulsoup4 pillow opencv-python-headless pytesseract
+          python .github/scripts/collect_university_data.py --previous-dir previous/unpacked
       - name: Install CPU subject segmentation
-        run: pip install pillow rembg[cpu]
+        run: pip install pillow rembg[cpu]==2.0.67 pytesseract
       - name: Generate subject layers
         run: python .github/scripts/process_subject_layers.py
       - name: Validate complete package
@@ -56,7 +65,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if gh release view wallpaper-data-latest >/dev/null 2>&1; then
-            gh release upload wallpaper-data-latest release/index.json release/diagnostics.json release/schools/*.zip --clobber
+            gh release upload wallpaper-data-latest release/index.json release/diagnostics.json --clobber
+            while IFS= read -r asset; do
+              [ -z "$asset" ] || gh release upload wallpaper-data-latest "release/schools/$asset" --clobber
+            done < release/changed-assets.txt
           else
             gh release create wallpaper-data-latest release/index.json release/diagnostics.json release/schools/*.zip --title "University Wallpaper Data (latest)" --notes "Incremental per-university archives; the index includes package SHA-256 and size."
           fi
