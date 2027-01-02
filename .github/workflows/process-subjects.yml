@@ -1,0 +1,69 @@
+name: Process subject layers and publish data
+on:
+  workflow_run:
+    workflows: ["Collect and screen university data"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  process:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download collected staging artifact
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: university-wallpaper-staging
+          run-id: \${{ github.event.workflow_run.id }}
+          github-token: \${{ secrets.GITHUB_TOKEN }}
+          path: wallpaper-data
+      - name: Run collector for manual processing
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          pip install requests beautifulsoup4 pillow opencv-python-headless
+          python .github/scripts/collect_university_data.py
+      - name: Install CPU subject segmentation
+        run: pip install pillow rembg[cpu]
+      - name: Generate subject layers
+        run: python .github/scripts/process_subject_layers.py
+      - name: Validate complete package
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          d=json.load(open('wallpaper-data/staging/index.json',encoding='utf-8'))
+          ok=0
+          for school in d['universities']:
+            assert 1 <= len(school['images']) <= 10
+            for item in school['images']:
+              assert pathlib.Path(item['file']).is_file()
+              if item.get('subjectFile'): assert pathlib.Path(item['subjectFile']).is_file()
+              ok+=1
+          assert ok > 0
+          print('Validated', ok, 'images across', len(d['universities']), 'schools')
+          PY
+      - name: Assemble release package
+        run: |
+          mkdir -p release
+          cp wallpaper-data/staging/index.json release/index.json
+          cp wallpaper-data/staging/diagnostics.json release/diagnostics.json
+          cp -r wallpaper-data/universities release/universities
+          (cd release && zip -qr ../university-wallpaper-data.zip .)
+      - name: Publish latest complete resource release
+        env:
+          GH_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view wallpaper-data-latest >/dev/null 2>&1; then
+            gh release upload wallpaper-data-latest university-wallpaper-data.zip --clobber
+            gh release upload wallpaper-data-latest release/index.json release/diagnostics.json --clobber
+          else
+            gh release create wallpaper-data-latest university-wallpaper-data.zip release/index.json release/diagnostics.json \
+              --title "University Wallpaper Data (latest)" --notes "Automatically collected, screened and processed university wallpaper resources."
+          fi
