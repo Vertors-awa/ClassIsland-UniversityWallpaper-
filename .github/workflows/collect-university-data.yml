@@ -17,7 +17,9 @@ jobs:
           python-version: "3.12"
           cache: pip
       - name: Install collection dependencies
-        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-chi-sim
           pip install requests beautifulsoup4 pillow opencv-python-headless pytesseract
       - name: Download last published data for stable incremental selection
         env:
