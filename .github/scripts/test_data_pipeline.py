@@ -92,6 +92,25 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('EnablePersonalUseOfficialImages',campus)
         self.assertIn('? FindMonoRollImagesAsync',campus)
 
+    def test_retry_after_parser_handles_seconds_and_http_dates(self):
+        module = load_collector_module()
+        self.assertEqual(2.0, module.retry_after_seconds(""))
+        self.assertEqual(3.0, module.retry_after_seconds("3"))
+        self.assertEqual(30.0, module.retry_after_seconds("300"))
+        self.assertEqual(2.0, module.retry_after_seconds("not-a-date"))
+
+    def test_network_diagnostic_covers_two_runner_platforms_and_sources(self):
+        workflow = (ROOT/'.github/workflows/diagnose-image-source-network.yml').read_text(encoding='utf-8')
+        diagnostic = (ROOT/'.github/scripts/diagnose_image_sources.py').read_text(encoding='utf-8')
+        self.assertIn('ubuntu-latest', workflow)
+        self.assertIn('windows-latest', workflow)
+        for host in ('api.openverse.org', 'commons.wikimedia.org', 'archive.org',
+                     'www.loc.gov', 'www.digitalcommonwealth.org', 'www.zju.edu.cn'):
+            self.assertIn(host, diagnostic)
+        self.assertIn('dns_ms', diagnostic)
+        self.assertIn('tls_ms', diagnostic)
+        self.assertIn('http_status', diagnostic)
+
     def test_wikipedia_match_requires_school_identity(self):
         module=load_collector_module()
         school='清华大学'
