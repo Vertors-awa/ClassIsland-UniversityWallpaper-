@@ -22,12 +22,12 @@ CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书�
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
 # Network I/O is globally bounded; CPU-heavy OCR/QR inspection is separately throttled.
-NETWORK_WORKERS = 512
+NETWORK_WORKERS = 16
 CPU_WORKERS = min(2, os.cpu_count() or 2)
 MAX_IMAGE_DOWNLOADS_PER_SCHOOL = 30
 NETWORK_POOL = None
 NETWORK_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
-NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
+NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(8)
 HOST_RATE_LOCK = threading.Lock()
 HOST_LAST_REQUEST = {}
 HOST_MIN_INTERVAL = 1.0
@@ -54,9 +54,9 @@ def validate_public_url(url):
     except ValueError:
         # Run DNS resolution in a killable process because getaddrinfo has no portable timeout.
         try:
-            resolved=subprocess.run(["getent","ahosts",host],capture_output=True,text=True,timeout=6,check=True)
+            resolved=subprocess.run(["getent","ahosts",host],capture_output=True,text=True,timeout=3,check=True)
         except subprocess.TimeoutExpired as exc:
-            raise TimeoutError(f"DNS lookup timed out after 6s: {host}") from exc
+            raise TimeoutError(f"DNS lookup timed out after 3s: {host}") from exc
         except (subprocess.CalledProcessError, FileNotFoundError) as exc:
             raise OSError(f"DNS lookup failed: {host}: {exc}") from exc
         addresses=[]
@@ -68,7 +68,7 @@ def validate_public_url(url):
     if not addresses or any(not address.is_global for address in addresses):
         raise ValueError("source resolves to a non-public IP address")
 
-def get(url, timeout=20, headers=None):
+def get(url, timeout=12, headers=None):
     current=url
     with requests.Session() as session:
         session.trust_env=False
@@ -403,7 +403,7 @@ def validate_existing_image(path, item):
         except ImportError: pass
         try:
             import pytesseract
-            data=pytesseract.image_to_data(rgb,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT)
+            data=pytesseract.image_to_data(rgb,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT,timeout=8)
             words=[w.strip() for w,conf in zip(data.get("text",[]),data.get("conf",[])) if w.strip() and float(conf)>=45]
             if len(words)>=48 and sum(len(w) for w in words)>=180: return False
         except Exception: pass
@@ -416,7 +416,7 @@ def inspect_download(candidate, school, dest):
     url=candidate.get("url","")
     if not url.startswith("https://") or BLOCK.search(url): return None
     try:
-        raw=get(url, timeout=30).content
+        raw=get(url, timeout=12).content
         if len(raw)>20*1024*1024: return None
         original=Image.open(BytesIO(raw))
         original.verify()
@@ -433,7 +433,7 @@ def inspect_download(candidate, school, dest):
         with CPU_PROCESSING:
             try:
                 import pytesseract
-                data=pytesseract.image_to_data(image,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT)
+                data=pytesseract.image_to_data(image,lang="chi_sim+eng",config="--psm 11",output_type=pytesseract.Output.DICT,timeout=8)
                 words=[word.strip() for word,confidence in zip(data.get("text",[]),data.get("conf",[]))
                        if word.strip() and float(confidence) >= 45]
                 if len(words) >= 48 and sum(len(word) for word in words) >= 180: return None
@@ -619,7 +619,7 @@ def main():
             print(f"[school:failed] {done}/{len(schools)} {school.get('name','')} ({sid}) error={exc}",flush=True)
     with ThreadPoolExecutor(max_workers=NETWORK_WORKERS) as network_pool:
         NETWORK_POOL = network_pool
-        with ThreadPoolExecutor(max_workers=3) as school_pool:
+        with ThreadPoolExecutor(max_workers=2) as school_pool:
             futures=[school_pool.submit(safe_collect,school) for school in schools]
             for future in as_completed(futures):
                 future.result()
