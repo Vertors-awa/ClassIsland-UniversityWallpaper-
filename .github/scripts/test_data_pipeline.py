@@ -256,7 +256,7 @@ class CatalogTests(unittest.TestCase):
         self.assertIn('retained["filterVersion"]="campus-filter-v4"', source)
         self.assertNotIn('retained["filterVersion"]="campus-filter-v3"', source)
 
-    def test_v3_fast_path_requires_matching_sha256(self):
+    def test_v4_fast_path_requires_matching_sha256(self):
         module = load_collector_module()
 
         class ValidImage:
@@ -279,9 +279,9 @@ class CatalogTests(unittest.TestCase):
                     open=lambda stream: (calls.append(True) or ValidImage())
                 )
                 base = {"title": "清华大学校园风景", "license": "CC BY 4.0",
-                        "filterVersion": "campus-filter-v3"}
+                        "filterVersion": "campus-filter-v4"}
 
-                # A valid v3 digest may use the fast path without decoding the image.
+                # A valid v4 digest may use the fast path without decoding the image.
                 self.assertTrue(module.validate_existing_image(
                     path, {**base, "sha256": digest}
                 ))
