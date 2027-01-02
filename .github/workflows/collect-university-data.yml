@@ -73,6 +73,7 @@ jobs:
         timeout-minutes: 5
         env:
           CAMPUS_VISION_PROFILE: "relaxed"
+          CAMPUS_VISION_SWEEP: "1"
         run: >-
           python .github/scripts/collect_university_data.py
           --school-ids "${{ inputs.school_ids || 'key-003,key-007,key-062,key-073,key-090' }}"
@@ -104,7 +105,10 @@ jobs:
           assert vision.get('model') == 'google/siglip-base-patch16-224', vision
           assert vision.get('promptVersion') == 'campus-v3', vision
           assert vision.get('profile') == 'relaxed', vision
-          assert vision.get('decisionVersion') == 'campus-v3-thresholds-v2', vision
+          assert vision.get('decisionVersion') == 'campus-v3-thresholds-v3-sweep', vision
+          assert vision.get('sweepEnabled') is True, vision
+          assert vision.get('thresholdSweepFloors') == [0.000005, 0.00001, 0.000025, 0.00005], vision
+          assert len(vision.get('thresholdSweepCounts', {})) == 4, vision
           decisions=vision.get('decisions', {})
           assert decisions.get('error', 0) == 0, decisions
           audit=diagnostics.get('visionAudit', [])
@@ -112,6 +116,9 @@ jobs:
           print('Sample validation passed:', len(expected), 'schools;', index['universityCount'], 'with qualified images')
           print('Per-school qualified images:', {x['name']:x['qualifiedCount'] for x in diagnostics['schools']})
           print('Vision audit decisions:', decisions, 'records:', len(audit))
+          print('Vision threshold sweep:', vision.get('thresholdSweepCounts', {}))
+          print('Vision inference seconds:', vision.get('inferenceSeconds', 0))
+          print('Quarantined lower-threshold candidates:', sum(1 for item in audit if item.get('quarantineFile')))
           PY
       - name: Validate full collection
         if: github.event_name == 'schedule'
