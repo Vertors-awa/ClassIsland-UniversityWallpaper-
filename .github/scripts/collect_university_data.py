@@ -460,6 +460,7 @@ def loc_candidates(school):
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
     out=[]
+    seen=set()
     # Search both the local-language name and known canonical English aliases.
     # Anonymous Openverse requests are capped at 20 results per page.
     for name in school_search_names(school):
@@ -469,6 +470,8 @@ def openverse_candidates(school):
         for item in data.get("results",[]):
             title = " ".join([item.get("title",""), item.get("description","")])
             if not image_metadata_allowed(title): continue
+            candidate_key=item.get("url") or item.get("thumbnail") or item.get("foreign_landing_url")
+            if candidate_key and candidate_key in seen: continue
             license_code=item.get("license","").lower()
             version=item.get("license_version") or "4.0"
             license_name={"cc0":"CC0","pdm":"Public domain","by":f"CC BY {version}","by-sa":f"CC BY-SA {version}"}.get(license_code,"")
@@ -480,6 +483,7 @@ def openverse_candidates(school):
                         "page":item.get("foreign_landing_url") or item.get("detail_url"),
                         "license":license_name,"licenseUrl":item.get("license_url",""),
                         "artist":artist,"redistributable":True,"sourceType":"openverse"})
+            if candidate_key: seen.add(candidate_key)
     return out
 
 
