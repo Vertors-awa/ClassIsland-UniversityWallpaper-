@@ -485,7 +485,9 @@ def commons_candidates(school):
             f'"{name}" campus',
             f'"{name}" 校园' if name == school.get("name") else f'"{name}" university',
             f'"{name}" university building',
-            f'"{name}" university landscape'
+            f'"{name}" university landscape',
+            f'"{name}" campus architecture',
+            f'"{name}" campus scenery'
         ])
     out=[]
     seen=set()
@@ -520,7 +522,7 @@ def internet_archive_candidates(school):
     query_terms=[]
     for name in names:
         query_terms.append(f'(title:("{name}") OR description:("{name}"))')
-    query="("+" OR ".join(query_terms)+") AND (title:(campus OR university OR school) OR description:(campus OR university OR school)) AND mediatype:(image)"
+    query="("+" OR ".join(query_terms)+") AND (title:(campus OR university OR school OR library OR architecture) OR description:(campus OR university OR school OR library OR architecture)) AND mediatype:(image)"
     params={"q":query,"fl[]":["identifier","title","description"],"rows":60,"page":1,"output":"json"}
     data=get(api+"?"+requests.compat.urlencode(params,doseq=True)).json()
     for item in data.get("response",{}).get("docs",[]):
@@ -575,7 +577,7 @@ def loc_candidates(school):
     out = []
     seen_items = set()
     for name in school_search_names(school):
-        params = {"q": f'"{name}" campus', "fo": "json", "c": 30}
+        params = {"q": f'"{name}" campus architecture university building', "fo": "json", "c": 30}
         data = get(api + "?" + requests.compat.urlencode(params)).json()
         for item in data.get("results", []):
             item_key = str(item.get("id") or item.get("url") or item.get("title") or "")
@@ -618,7 +620,8 @@ def openverse_candidates(school):
     # Search both the local-language name and known canonical English aliases.
     # Anonymous Openverse requests are capped at 20 results per page.
     for name in school_search_names(school):
-        params = {"q": f'"{name}" campus landscape architecture building library gate courtyard -portrait -crowd -people',
+      for query in (f'"{name}" campus architecture building library gate', f'"{name}" campus landscape courtyard garden lake'):
+        params = {"q": query + " -portrait -crowd -people -poster",
                   "license": "cc0,by,by-sa,pdm", "page_size": 20}
         data=get(api + "?" + requests.compat.urlencode(params)).json()
         for item in data.get("results",[]):
