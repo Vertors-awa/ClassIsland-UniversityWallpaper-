@@ -47,6 +47,7 @@ public sealed class CampusContentService
     private readonly Random _random = new();
     private readonly CustomImageSourceService _customSources;
     private readonly RemoteConfigurationService _remoteConfiguration;
+    private readonly PublishedResourceService _publishedResources;
     private static readonly SemaphoreSlim MonoRollGate = new(1, 1);
     private static List<LicensedImage>? _monoRollCache;
     private static DateTime _monoRollCacheExpiresUtc;
@@ -63,10 +64,11 @@ public sealed class CampusContentService
     private static readonly ConcurrentDictionary<string, (string Html, DateTime ExpiresUtc)> OfficialPageCache = new(StringComparer.OrdinalIgnoreCase);
 
 
-    public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration)
+    public CampusContentService(string configFolder, CustomImageSourceService customSources, RemoteConfigurationService remoteConfiguration, PublishedResourceService publishedResources)
     {
         _customSources = customSources;
         _remoteConfiguration = remoteConfiguration;
+        _publishedResources = publishedResources;
         _configFolder = configFolder;
         _wallpapersFolder = Path.Combine(configFolder, "Wallpapers");
         _cacheFolder = Path.Combine(configFolder, "Cache");
@@ -90,6 +92,31 @@ public sealed class CampusContentService
 
         try
         {
+            var published = await _publishedResources.GetNextWallpaperAsync(cancellationToken);
+            if (published is not null)
+            {
+                ActivateResource(published.ResourceId, published.ImagePath, published.MetadataPath);
+                report.UniversityCount = 112;
+                report.UniversitiesTried = 1;
+                report.ImagesFound = 1;
+                report.Succeeded = true;
+                report.UniversityName = published.UniversityName;
+                report.UniversityLocation = published.Location;
+                report.UniversityDescription = published.Description;
+                report.ImageTitle = published.Title;
+                report.ImageSource = published.SourcePage;
+                report.License = published.License;
+                report.Artist = published.Artist;
+                report.Credit = $"{published.Title} · {published.Artist} · {published.License}";
+                report.AttributionRequired = published.License.Contains("BY", StringComparison.OrdinalIgnoreCase);
+                report.WallpaperPath = published.ImagePath;
+                report.MetadataSaved = File.Exists(published.MetadataPath);
+                report.SourceDiagnostics.Add(_publishedResources.Status);
+                report.SourceDiagnostics.Add("已从预制高校图库选择一张图片；后续刷新将轮换图库资源。");
+                report.CompletedAtUtc = DateTime.UtcNow;
+                return published.ImagePath;
+            }
+
             var schools = FilterUniversitiesByCategory(await GetUniversitiesAsync(cancellationToken));
             report.UniversityCount = schools.Count;
             if (schools.Count == 0)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collect public university photo metadata and separately licensed campus photos."""
 from __future__ import annotations
-import argparse, hashlib, json, os, re, time
+import argparse, hashlib, json, os, re, time, shutil
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import quote, urljoin, urlparse
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "wallpaper-data"
 BLOCK = re.compile(r"二维码|校徽|校标|logo|emblem|crest|poster|海报|招生宣传|宣传册|宣传图|截图|screenshot|banner|广告|招生简章|宣传片", re.I)
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|campus|university|college|building|library", re.I)
-LICENSES = {"CC0-1.0", "CC-BY-4.0", "CC-BY-3.0", "CC-BY-2.0", "CC-BY-SA-4.0", "CC-BY-SA-3.0", "CC-BY-SA-2.0", "Public domain"}
+LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
 
 def get(url, timeout=20):
@@ -29,11 +29,19 @@ def load_schools():
     schools = obj.get("universities", [])
     if len(schools) != 112:
         raise ValueError(f"expected 112 schools, got {len(schools)}")
+    base = json.loads((ROOT / "Data/universities.json").read_text("utf-8"))
+    by_name = {x.get("Name"): x for x in base}
+    for school in schools:
+        fallback = by_name.get(school.get("name"), {})
+        school["location"] = fallback.get("Location") or school.get("province") or ""
+        school["fallbackDescription"] = fallback.get("Description") or ""
+        if not school.get("officialHomepage"):
+            school["officialHomepage"] = fallback.get("Source")
     return schools
 
 def text_sources(school):
-    result = {"name": school["name"], "province": school.get("province") or "", "city": "",
-              "concise": "", "full": "", "sources": [], "translation_pending": True}
+    result = {"name": school["name"], "province": school.get("province") or "", "city": school.get("location") or "",
+              "concise": "", "full": school.get("fallbackDescription") or "", "sources": [], "translation_pending": True}
     urls = []
     if school.get("officialHomepage"): urls.append(school["officialHomepage"])
     for url in urls:
@@ -51,7 +59,8 @@ def text_sources(school):
         soup = BeautifulSoup(get(baike).text, "html.parser")
         node = soup.select_one(".lemma-summary") or soup.select_one("[class*=lemmaSummary]")
         summary = node.get_text(" ", strip=True) if node else ""
-        if summary and school["name"] in soup.title.get_text() if soup.title else bool(summary):
+        page_title = soup.title.get_text(" ", strip=True) if soup.title else ""
+        if summary and (not page_title or school["name"] in page_title):
             result["full"] = (summary + ("\n\n" + result["full"] if result["full"] else "")).strip()
             result["sources"].append({"type":"baidu-baike","url":baike,"fetchedAt":int(time.time())})
     except Exception as e:
@@ -129,6 +138,7 @@ def main():
     ap=argparse.ArgumentParser(); ap.add_argument("--previous-dir"); args=ap.parse_args()
     schools=load_schools(); stage=DATA/"staging"; stage.mkdir(parents=True,exist_ok=True)
     previous={}
+    previous_root=Path(args.previous_dir) if args.previous_dir else None
     if args.previous_dir:
         p=Path(args.previous_dir)/"index.json"
         if p.exists():
@@ -141,8 +151,25 @@ def main():
         candidates=official_candidates(s)+commons_candidates(s)
         old=previous.get(sid,{})
         old_images=old.get("images",[])
-        selected={x["sha256"]:x for x in old_images if x.get("redistributable") and (ROOT/x.get("file","")).is_file()}
-        with ThreadPoolExecutor(max_workers=32) as pool:
+        selected={}
+        for old_item in old_images:
+            if not old_item.get("redistributable"): continue
+            old_file = (previous_root / old_item.get("file","")) if previous_root else None
+            if old_file and old_file.is_file():
+                local_file = images / old_file.name
+                local_file.parent.mkdir(parents=True,exist_ok=True)
+                if not local_file.exists(): shutil.copy2(old_file,local_file)
+                retained=dict(old_item)
+                retained["file"]=str(local_file.relative_to(ROOT)).replace("\\","/")
+                for key in ("subjectFile","maskFile"):
+                    if retained.get(key):
+                        old_sidecar=previous_root/retained[key]
+                        if old_sidecar.is_file():
+                            new_sidecar=images/old_sidecar.name
+                            if not new_sidecar.exists(): shutil.copy2(old_sidecar,new_sidecar)
+                            retained[key]=str(new_sidecar.relative_to(ROOT)).replace("\\","/")
+                selected[retained["sha256"]]=retained
+        with ThreadPoolExecutor(max_workers=6) as pool:
             futures=[pool.submit(inspect_download,c,s,images) for c in candidates]
             for f in as_completed(futures):
                 item=f.result()
@@ -156,10 +183,10 @@ def main():
         diagnostics.append({"id":sid,"name":s["name"],"candidateCount":len(candidates),"qualifiedCount":len(gallery),
                             "textSources":text["sources"],"status":"ok" if gallery else "no-qualified-public-image"})
         if gallery:
-            records.append({"id":sid,"name":s["name"],"province":s.get("province") or "",
-                            "projects":s.get("projects",[]),"description":"universities/"+sid+"/description.json",
+            records.append({"id":sid,"name":s["name"],"province":s.get("province") or "", "location":s.get("location") or "",
+                            "projects":s.get("projects",[]),"description":"wallpaper-data/universities/"+sid+"/description.json",
                             "images":gallery})
-    with ThreadPoolExecutor(max_workers=32) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(collect,schools))
     index={"schemaVersion":1,"generatedAt":int(time.time()),"universityCount":len(records),"universities":records}
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")

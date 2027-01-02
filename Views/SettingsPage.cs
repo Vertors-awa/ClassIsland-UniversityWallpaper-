@@ -21,6 +21,7 @@ public sealed class SettingsPage : SettingsPageBase
     private readonly PluginSettings _settings;
     private readonly RemoteConfigurationService _remoteConfiguration;
     private readonly WallpaperTransitionService _transitions;
+    private readonly PublishedResourceService _publishedResources;
     private readonly StackPanel _wallpaperLibrary = new() { Spacing = 8 };
     private readonly ProgressBar _profileProgress = new() { Minimum = 0, Maximum = 1, Value = 0, Height = 10 };
     private readonly TextBlock _profileProgressText = new() { Text = "尚未开始主体配置任务。", TextWrapping = TextWrapping.Wrap };
@@ -29,12 +30,13 @@ public sealed class SettingsPage : SettingsPageBase
     private readonly ToggleSwitch _automaticSwitch;
     private readonly StackPanel _sourceList;
 
-    public SettingsPage(LessonWallpaperService service, PluginSettings settings, RemoteConfigurationService remoteConfiguration, WallpaperTransitionService transitions)
+    public SettingsPage(LessonWallpaperService service, PluginSettings settings, RemoteConfigurationService remoteConfiguration, WallpaperTransitionService transitions, PublishedResourceService publishedResources)
     {
         _service = service;
         _settings = settings;
         _remoteConfiguration = remoteConfiguration;
         _transitions = transitions;
+        _publishedResources = publishedResources;
         _status = new TextBlock { Text = "测试按钮受课程状态全局管理，不会屏蔽自动恢复逻辑。", TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
         var root = new StackPanel { Spacing = 16, Margin = new Thickness(24), MaxWidth = 900 };
         root.Children.Add(new TextBlock { Text = "大学校园动态壁纸", FontSize = 22, FontWeight = FontWeight.Bold });
@@ -43,6 +45,20 @@ public sealed class SettingsPage : SettingsPageBase
             Text = "课间自动展示高校校园照片；准备上课时按 ClassIsland 当前生效的提醒配置恢复原壁纸。首次启动使用内置高校目录；可配置国内网站、RSS/Atom 和 JSON API 图片来源。",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
+
+        var resourceSection = new StackPanel { Spacing = 8 };
+        resourceSection.Children.Add(new TextBlock { Text = "预制高校资源包", FontSize = 16, FontWeight = FontWeight.SemiBold });
+        var resourceStatus = new TextBlock { Text = _publishedResources.Status, TextWrapping = TextWrapping.Wrap, Opacity = 0.75 };
+        var updateResources = new Button { Content = "手动检查并更新资源包" };
+        updateResources.Click += async (_, _) =>
+        {
+            updateResources.IsEnabled = false;
+            try { resourceStatus.Text = await _publishedResources.RefreshNowAsync(); }
+            finally { updateResources.IsEnabled = true; }
+        };
+        resourceSection.Children.Add(resourceStatus);
+        resourceSection.Children.Add(updateResources);
+        root.Children.Add(resourceSection);
 
         var autoSection = new StackPanel { Spacing = 8 };
         autoSection.Children.Add(new TextBlock { Text = "全局自动管理", FontSize = 16, FontWeight = FontWeight.SemiBold });
@@ -73,7 +89,7 @@ public sealed class SettingsPage : SettingsPageBase
 
         var personalOfficialSwitch = new ToggleSwitch
         {
-            Content = "启用高校官网 / 省级招考平台图片（仅本机个人非商业使用）",
+            Content = "启用无公开再分发许可标志的高校官网 / 省级招考平台图片（仅本机个人非商业使用）",
             IsChecked = _settings.Data.EnablePersonalUseOfficialImages
         };
         personalOfficialSwitch.IsCheckedChanged += (_, _) =>
@@ -185,68 +201,24 @@ public sealed class SettingsPage : SettingsPageBase
         actions.Children.Add(on); actions.Children.Add(off); root.Children.Add(actions);
         root.Children.Add(_status);
 
-        root.Children.Add(new TextBlock { Text = "主体突出模型与壁纸配置库", FontSize = 18, FontWeight = FontWeight.SemiBold });
+        root.Children.Add(new TextBlock { Text = "主体突出素材与壁纸库", FontSize = 18, FontWeight = FontWeights.SemiBold });
         root.Children.Add(new TextBlock
         {
-            Text = "U²-NetP 在本机 CPU 上生成主体蒙版。每张壁纸按内容指纹独立缓存配置；首次生成后，后续轮调直接读取缓存。模型或配置不可用时仍会回退到普通平滑淡化。主体配置只保存在本机，不会上传。",
+            Text = "主体素材由 GitHub Actions 预处理并随资源包发布。插件不再下载或运行分割模型；没有主体素材时自动使用普通平滑淡化。",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
         _modelStatus.Text = _transitions.GetModelStatus();
         root.Children.Add(_modelStatus);
-        var modelActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var checkModel = new Button { Content = "检查模型状态" };
-        var testModel = new Button { Content = "测试模型推理" };
-        var deployModel = new Button { Content = "手动部署 / 更新模型" };
-        checkModel.Click += (_, _) => _modelStatus.Text = _transitions.GetModelStatus();
-        testModel.Click += async (_, _) =>
-        {
-            testModel.IsEnabled = false;
-            try
-            {
-                var sample = EnumerateWallpaperFiles().FirstOrDefault();
-                if (sample is null) _modelStatus.Text = "推理测试无法执行：壁纸列表为空，请先拉取壁纸。";
-                else
-                {
-                    _profileProgressText.Text = "正在使用列表中的第一张壁纸执行真实主体分割推理…";
-                    var result = await _transitions.PrepareWallpaperProfileAsync(sample, force: true, progress: new Progress<string>(message => _profileProgressText.Text = message));
-                    _modelStatus.Text = result;
-                }
-            }
-            catch (Exception ex) { _modelStatus.Text = "模型推理测试失败：" + ex.GetType().Name + ": " + ex.Message; }
-            finally { testModel.IsEnabled = true; }
-        };
-        deployModel.Click += async (_, _) =>
-        {
-            deployModel.IsEnabled = false;
-            try
-            {
-                var descriptor = _remoteConfiguration.Current.Model;
-                if (descriptor is null)
-                {
-                    _modelStatus.Text = "当前有效远程配置没有模型清单，正在尝试刷新远程配置…";
-                    await _remoteConfiguration.CheckNowAsync();
-                    descriptor = _remoteConfiguration.Current.Model;
-                }
-                _modelStatus.Text = descriptor is null
-                    ? "部署失败：没有可用的远程模型清单；保留本地模型。"
-                    : await _transitions.UpdateModelAsync(descriptor);
-                _modelStatus.Text += "\n" + _transitions.GetModelStatus();
-            }
-            catch (Exception ex) { _modelStatus.Text = "模型部署失败：" + ex.GetType().Name + ": " + ex.Message; }
-            finally { deployModel.IsEnabled = true; }
-        };
-        modelActions.Children.Add(checkModel); modelActions.Children.Add(testModel); modelActions.Children.Add(deployModel);
-        root.Children.Add(modelActions);
 
         root.Children.Add(new TextBlock { Text = "壁纸列表（按大学分类）", FontSize = 18, FontWeight = FontWeight.SemiBold });
         root.Children.Add(new TextBlock
         {
-            Text = "列表显示每张壁纸的大学分类、分辨率及主体突出配置状态。可逐张重新生成，也可批量处理全部缺少有效配置的壁纸。",
+            Text = "列表显示每张壁纸的大学分类、分辨率及预处理主体素材状态。主体素材由资源工作流生成；本地不再执行模型推理。",
             TextWrapping = TextWrapping.Wrap, Opacity = 0.72
         });
         var libraryActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         var reloadLibrary = new Button { Content = "刷新壁纸列表" };
-        var generateMissing = new Button { Content = "批量生成缺失配置" };
+        var generateMissing = new Button { Content = "刷新素材状态" };
         reloadLibrary.Click += (_, _) => RenderWallpaperLibrary();
         generateMissing.Click += async (_, _) => await GenerateMissingProfilesAsync(generateMissing);
         libraryActions.Children.Add(reloadLibrary); libraryActions.Children.Add(generateMissing);
@@ -400,6 +372,7 @@ public sealed class SettingsPage : SettingsPageBase
         return Directory.EnumerateFiles(folder)
             .Where(path => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp")
             .Where(path => !Path.GetFileName(path).StartsWith("transition-", StringComparison.OrdinalIgnoreCase))
+            .Where(path => !Path.GetFileName(path).Contains(".subject.", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(path).Contains(".mask.", StringComparison.OrdinalIgnoreCase))
             .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
@@ -471,7 +444,7 @@ public sealed class SettingsPage : SettingsPageBase
                         VerticalAlignment = VerticalAlignment.Center,
                         TextWrapping = TextWrapping.Wrap
                     };
-                    var regenerate = new Button { Content = "重新生成", MinWidth = 90 };
+                    var regenerate = new Button { Content = "检查素材", MinWidth = 90 };
                     regenerate.Click += async (_, _) => await GenerateSingleProfileAsync(item, regenerate);
                     row.Children.Add(details); row.Children.Add(regenerate);
                     _wallpaperLibrary.Children.Add(row);
@@ -484,11 +457,11 @@ public sealed class SettingsPage : SettingsPageBase
     {
         button.IsEnabled = false;
         _profileProgress.Value = 0;
-        _profileProgressText.Text = $"准备重新生成：{item.University} / {item.Title}";
+        _profileProgressText.Text = $"检查预处理素材：{item.University} / {item.Title}";
         try
         {
             var progress = new Progress<string>(message => _profileProgressText.Text = $"{item.University} / {item.Title}：{message}");
-            var result = await _transitions.PrepareWallpaperProfileAsync(item.Path, force: true, progress: progress);
+            var result = await _transitions.PrepareWallpaperProfileAsync(item.Path, force: false, progress: progress);
             _profileProgress.Value = 1;
             _profileProgressText.Text = $"{item.University} / {item.Title}：{result}";
             RenderWallpaperLibrary();
@@ -500,57 +473,17 @@ public sealed class SettingsPage : SettingsPageBase
         finally { button.IsEnabled = true; }
     }
 
-    private async Task GenerateMissingProfilesAsync(Button button)
+    private Task GenerateMissingProfilesAsync(Button button)
     {
         button.IsEnabled = false;
-        var items = new List<WallpaperRow>();
-        foreach (var path in EnumerateWallpaperFiles())
+        try
         {
-            try
-            {
-                var item = ReadWallpaperRow(path);
-                if (!item.HasProfile) items.Add(item);
-            }
-            catch (Exception ex) { _profileProgressText.Text = $"跳过无法读取的壁纸 {Path.GetFileName(path)}：{ex.Message}"; }
-        }
-        if (items.Count == 0)
-        {
+            RenderWallpaperLibrary();
             _profileProgress.Value = 1;
-            _profileProgressText.Text = "批量生成结束：所有壁纸均已有有效主体突出配置，或没有可处理的壁纸。";
-            button.IsEnabled = true;
-            return;
+            _profileProgressText.Text = "主体素材状态已刷新。缺失的主体 PNG 由 GitHub Actions 资源处理工作流生成；插件端不再执行本地推理。";
         }
-
-        var succeeded = 0;
-        var failed = 0;
-        _profileProgress.Value = 0;
-        for (var index = 0; index < items.Count; index++)
-        {
-            var item = items[index];
-            _profileProgress.Value = (double)index / items.Count;
-            _profileProgressText.Text = $"正在处理第 {index + 1}/{items.Count} 张：{item.University} / {item.Title}；成功 {succeeded}，失败 {failed}。";
-            try
-            {
-                var progress = new Progress<string>(message =>
-                    _profileProgressText.Text = $"第 {index + 1}/{items.Count} 张：{item.University} / {item.Title}\n{message}\n已完成 {index}/{items.Count}；成功 {succeeded}；失败 {failed}。");
-                var result = await _transitions.PrepareWallpaperProfileAsync(item.Path, force: false, progress: progress);
-                if (result.Contains("生成成功", StringComparison.Ordinal) || result.Contains("有效主体突出配置", StringComparison.Ordinal))
-                    succeeded++;
-                else
-                    failed++;
-            }
-            catch (Exception ex)
-            {
-                failed++;
-                _profileProgressText.Text = $"第 {index + 1}/{items.Count} 张失败：{item.University} / {item.Title}；{ex.GetType().Name}: {ex.Message}";
-            }
-            _profileProgress.Value = (double)(index + 1) / items.Count;
-            _profileProgressText.Text = $"已完成 {index + 1}/{items.Count} 张；成功 {succeeded}；失败 {failed}。最近处理：{item.University} / {item.Title}";
-        }
-        _profileProgress.Value = 1;
-        _profileProgressText.Text = $"批量生成结束：总计 {items.Count} 张；成功 {succeeded}；失败 {failed}。失败项可在壁纸列表中单独重新生成。";
-        RenderWallpaperLibrary();
-        button.IsEnabled = true;
+        finally { button.IsEnabled = true; }
+        return Task.CompletedTask;
     }
 
     private void RenderSources()

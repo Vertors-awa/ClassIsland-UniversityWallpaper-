@@ -20,8 +20,10 @@ public sealed class Plugin : PluginBase
         services.AddSingleton(provider => new PluginSettings(PluginConfigFolder));
         services.AddSingleton<RemoteConfigurationService>();
         services.AddHostedService(provider => provider.GetRequiredService<RemoteConfigurationService>());
+        services.AddSingleton<PublishedResourceService>();
+        services.AddHostedService(provider => provider.GetRequiredService<PublishedResourceService>());
         services.AddSingleton<CustomImageSourceService>();
-        services.AddSingleton(provider => new CampusContentService(PluginConfigFolder, provider.GetRequiredService<CustomImageSourceService>(), provider.GetRequiredService<RemoteConfigurationService>()));
+        services.AddSingleton(provider => new CampusContentService(PluginConfigFolder, provider.GetRequiredService<CustomImageSourceService>(), provider.GetRequiredService<RemoteConfigurationService>(), provider.GetRequiredService<PublishedResourceService>()));
         services.AddSingleton<WallpaperController>(provider => new WallpaperController(PluginConfigFolder, provider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<WallpaperController>>()));
         services.AddSingleton<WallpaperTransitionService>();
         services.AddSingleton<LessonWallpaperService>();

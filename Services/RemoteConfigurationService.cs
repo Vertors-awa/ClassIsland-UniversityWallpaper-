@@ -28,7 +28,6 @@ public sealed class RemoteConfigurationService : BackgroundService
     };
 
     private readonly PluginSettings _settings;
-    private readonly WallpaperTransitionService _wallpaperTransitions;
     private readonly string _cachePath;
     private readonly ILogger<RemoteConfigurationService> _logger;
     private readonly SemaphoreSlim _updateLock = new(1, 1);
@@ -40,11 +39,9 @@ public sealed class RemoteConfigurationService : BackgroundService
     public RemoteConfigurationService(
         PluginSettings settings,
         PluginOptions options,
-        WallpaperTransitionService wallpaperTransitions,
         ILogger<RemoteConfigurationService> logger)
     {
         _settings = settings;
-        _wallpaperTransitions = wallpaperTransitions;
         _logger = logger;
         _cachePath = Path.Combine(options.ConfigFolder, "remote-config.json");
         LoadLastKnownGood();
@@ -86,10 +83,6 @@ public sealed class RemoteConfigurationService : BackgroundService
                 !string.Equals(hash, _activeHash, StringComparison.Ordinal))
                 throw new InvalidDataException("远程配置 revision 未递增但内容发生变化，已拒绝应用。");
 
-            // Start the model transfer only after the configuration revision has passed
-            // rollback/tampering checks. Local config caching continues during the download.
-            var modelUpdateTask = _wallpaperTransitions.UpdateModelAsync(incoming.Model, cancellationToken);
-
             if (isSameConfiguration)
             {
                 configurationMessage = $"配置已是最新版本：{_current.ConfigVersion}（修订号 {_current.Revision}）。";
@@ -109,9 +102,8 @@ public sealed class RemoteConfigurationService : BackgroundService
                 ConfigurationUpdated?.Invoke(this, EventArgs.Empty);
             }
 
-            var modelMessage = await modelUpdateTask.ConfigureAwait(false);
             _lastCheckedUtc = DateTime.UtcNow;
-            _status = configurationMessage + " " + modelMessage;
+            _status = configurationMessage;
             return _status;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -120,33 +112,8 @@ public sealed class RemoteConfigurationService : BackgroundService
         }
         catch (Exception ex)
         {
-            // A transient configuration outage must not prevent retrying the last
-            // accepted model descriptor. This also repairs an interrupted first download
-            // without trusting an unvalidated configuration response.
-            var cachedModelStatus = "";
-            if (IsEnabled && _current.Model is not null)
-            {
-                try
-                {
-                    cachedModelStatus = await _wallpaperTransitions
-                        .UpdateModelAsync(_current.Model, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    throw;
-                }
-                catch (Exception modelException)
-                {
-                    _logger.LogWarning(modelException, "远程配置失败后，使用本地模型清单重试也失败。");
-                    cachedModelStatus = "本地模型清单重试失败：" + modelException.Message;
-                }
-            }
-
             _lastCheckedUtc = DateTime.UtcNow;
             _status = $"远程配置检查失败，继续使用上一次有效配置：{ex.Message}";
-            if (!string.IsNullOrWhiteSpace(cachedModelStatus))
-                _status += " " + cachedModelStatus;
             _logger.LogWarning(ex, "远程配置更新失败；保留最后一份有效配置。");
             return _status;
         }
@@ -262,14 +229,6 @@ public sealed class RemoteConfigurationService : BackgroundService
         if (config.Universities.Count > 10000 || config.Sources.Count > 100 || config.AdditionalBlockedImageTitleKeywords.Count > 200)
             throw new InvalidDataException("远程配置条目数量超过安全上限。");
 
-        if (config.Model is not null &&
-            (string.IsNullOrWhiteSpace(config.Model.Version) || config.Model.Version.Length > 64 ||
-             string.IsNullOrWhiteSpace(config.Model.Sha256) || config.Model.Sha256.Length != 64 ||
-             config.Model.Sha256.Any(c => !Uri.IsHexDigit(c)) ||
-             config.Model.SizeBytes <= 0 || config.Model.SizeBytes > 20 * 1024 * 1024 ||
-             config.Model.SourceRevision is { Length: > 128 }))
-            throw new InvalidDataException("远程模型清单无效。");
-
         foreach (var school in config.Universities)
         {
             if (string.IsNullOrWhiteSpace(school.Id) || school.Id.Length > 128 ||
@@ -306,15 +265,6 @@ public sealed class RemoteConfiguration
     public List<RemoteUniversity> Universities { get; set; } = new();
     public List<SourceDefinition> Sources { get; set; } = new();
     public List<string> AdditionalBlockedImageTitleKeywords { get; set; } = new();
-    public ModelDescriptor? Model { get; set; }
-}
-
-public sealed class ModelDescriptor
-{
-    public string Version { get; set; } = "";
-    public string Sha256 { get; set; } = "";
-    public long SizeBytes { get; set; }
-    public string? SourceRevision { get; set; }
 }
 
 public sealed class RemoteUniversity

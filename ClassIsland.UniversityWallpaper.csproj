@@ -9,7 +9,6 @@
     <PackageReference Include="ClassIsland.PluginSdk" Version="2.0.1.1">
       <ExcludeAssets>runtime</ExcludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <PackageReference Include="ClassIsland.Core" Version="2.0.1.1">
       <ExcludeAssets>runtime</ExcludeAssets>
@@ -21,7 +20,6 @@
     <Content Include="Data\provincial-admissions.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <Content Include="Data\key-universities.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <Content Include="Data\remote-config.json" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
-    <Content Include="Data\Models\u2netp.onnx" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <None Update="README.md" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
   </ItemGroup>
 </Project>

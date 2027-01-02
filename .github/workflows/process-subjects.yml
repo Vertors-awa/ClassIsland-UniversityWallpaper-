@@ -54,7 +54,7 @@ jobs:
           mkdir -p release
           cp wallpaper-data/staging/index.json release/index.json
           cp wallpaper-data/staging/diagnostics.json release/diagnostics.json
-          cp -r wallpaper-data/universities release/universities
+          cp -r wallpaper-data/universities release/wallpaper-data/universities
           (cd release && zip -qr ../university-wallpaper-data.zip .)
       - name: Publish latest complete resource release
         env:
