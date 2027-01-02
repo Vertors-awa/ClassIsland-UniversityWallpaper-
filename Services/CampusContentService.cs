@@ -658,7 +658,7 @@ public sealed class CampusContentService
         return images;
     }
 
-        private async Task<List<LicensedImage>> FindOfficialSiteImagesAsync(University school, CancellationToken ct, ISet<string>? excludedUrls)
+    private async Task<List<LicensedImage>> FindOfficialSiteImagesAsync(University school, CancellationToken ct, ISet<string>? excludedUrls)
     {
         if (!_customSources.Settings.Data.EnablePersonalUseOfficialImages)
             return new List<LicensedImage>();
@@ -954,7 +954,7 @@ public sealed class CampusContentService
         return rejected.Any(word => value.Contains(word, StringComparison.OrdinalIgnoreCase));
     }
 
-        private async Task<List<LicensedImage>> FindMonoRollImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
+    private async Task<List<LicensedImage>> FindMonoRollImagesAsync(string schoolName, CancellationToken ct, ISet<string>? excludedUrls = null)
     {
         var images = await GetMonoRollImagesAsync(ct);
         var blockedKeywords = _remoteConfiguration.Current.AdditionalBlockedImageTitleKeywords;
@@ -968,7 +968,7 @@ public sealed class CampusContentService
         return candidates;
     }
 
-        private static bool IsUniversityPhotoCandidate(string title, string schoolName, IReadOnlyCollection<string> additionalBlockedKeywords)
+    private static bool IsUniversityPhotoCandidate(string title, string schoolName, IReadOnlyCollection<string> additionalBlockedKeywords)
     {
         if (string.IsNullOrWhiteSpace(title)) return false;
         if (additionalBlockedKeywords.Any(keyword => title.Contains(keyword, StringComparison.OrdinalIgnoreCase))) return false;

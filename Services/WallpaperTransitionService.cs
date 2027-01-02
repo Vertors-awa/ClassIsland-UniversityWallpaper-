@@ -154,7 +154,7 @@ public sealed class WallpaperTransitionService
                     else
                     {
                         backgroundProgress = Ease(Math.Min(1, t / phase));
-                        var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (1 - phase));
+                        var foregroundProgress = t <= phase ? 0 : Ease((t - phase) / (0.80 - phase));
                         foregroundOpacity = 1 - foregroundProgress;
                         var foregroundScale = 1.0 + 0.035 * foregroundProgress;
                         var titleOpacity = 1 - Ease(Math.Clamp((t - 0.80) / 0.10, 0, 1));
@@ -739,7 +739,7 @@ public sealed class WallpaperTransitionService
 
     private sealed record TransitionTextLayers(BitmapSource Panel, BitmapSource Title, BitmapSource Description);
 
-        private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground,
+    private static BitmapSource Compose(BitmapSource from, BitmapSource to, BitmapSource? foreground,
         double backgroundProgress, double foregroundOpacity, double foregroundScale = 1.0,
         BitmapSource? textPanel = null, BitmapSource? titleLayer = null, BitmapSource? descriptionLayer = null,
         double panelOpacity = 0, double titleOpacity = 0, double descriptionOpacity = 0)
