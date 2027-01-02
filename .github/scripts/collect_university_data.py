@@ -17,7 +17,7 @@ PROMO = re.compile(r"poster|海报|招生宣传|宣传册|宣传图|banner|广�
 PERSON_OR_EVENT = re.compile(r"人像|肖像|合影|集体照|毕业照|军训|活动现场|活动照|人群|人物|crowd|portrait|group[-_ ]?photo|graduation|event|people|ceremony", re.I)
 WIKI_INSTITUTION = re.compile(r"大学|学院|高校|学校|university|college|institute", re.I)
 WIKI_UNRELATED = re.compile(r"校友|人物|校区列表|院系列表|出版社|出版集团|附属医院|医院|alumni|notable people|university press", re.I)
-CAMPUS_SCENE = re.compile(r"校园|校区|校园风光|校园景观|教学楼|操场|宿舍|校门|校园建筑|校园湖|校园图书馆|林荫道|campus", re.I)
+CAMPUS_SCENE = re.compile(r"校园|校区|校园风光|校园景观|教学楼|操场|宿舍|校门|校园建筑|校园湖|校园图书馆|林荫道|campus|university|college|building|library|landscape|architecture|gate|courtyard|garden|quad|panorama|scenic", re.I)
 CAMPUS = re.compile(r"校园|校区|校园风光|校园景观|教学楼|图书馆|操场|宿舍|校门|景观|风景|建筑|广场|庭院|湖|林荫道|campus|university|college|building|library|landscape|scenic|architecture|gate|courtyard|garden|quad", re.I)
 LICENSES = {"CC0", "CC0 1.0", "CC BY 4.0", "CC BY 3.0", "CC BY 2.0", "CC BY-SA 4.0", "CC BY-SA 3.0", "CC BY-SA 2.0", "Public domain"}
 HEADERS = {"User-Agent": "ClassIsland-UniversityWallpaper/1.0 (GitHub Actions data collection)"}
@@ -27,7 +27,10 @@ CPU_WORKERS = min(2, os.cpu_count() or 2)
 MAX_IMAGE_DOWNLOADS_PER_SCHOOL = 30
 NETWORK_POOL = None
 NETWORK_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
-NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(NETWORK_WORKERS)
+NETWORK_REQUEST_SLOTS = threading.BoundedSemaphore(24)
+HOST_RATE_LOCK = threading.Lock()
+HOST_LAST_REQUEST = {}
+HOST_MIN_INTERVAL = 1.0
 CPU_PROCESSING = threading.Semaphore(CPU_WORKERS)
 
 def submit_network(fn, *args):
@@ -71,10 +74,25 @@ def get(url, timeout=20):
         session.trust_env=False
         session.headers.update(HEADERS)
         for _ in range(6):
-            # Bound every outbound request, including DNS validation, across all stages.
-            with NETWORK_REQUEST_SLOTS:
-                validate_public_url(current)
-                response=session.get(current,timeout=(10,timeout),allow_redirects=False)
+            host=urlparse(current).hostname or ""
+            for attempt in range(4):
+                # Serialize requests per host to avoid bursts against public APIs.
+                with HOST_RATE_LOCK:
+                    now=time.monotonic()
+                    wait=max(0.0,HOST_MIN_INTERVAL-(now-HOST_LAST_REQUEST.get(host,0.0)))
+                    if wait: time.sleep(wait)
+                    HOST_LAST_REQUEST[host]=time.monotonic()
+                with NETWORK_REQUEST_SLOTS:
+                    validate_public_url(current)
+                    response=session.get(current,timeout=(10,timeout),allow_redirects=False)
+                if response.status_code in (429,500,502,503,504) and attempt < 3:
+                    retry_after=response.headers.get("Retry-After","")
+                    try: delay=min(30.0,max(1.0,float(retry_after)))
+                    except (TypeError,ValueError): delay=min(20.0,2.0**(attempt+1))
+                    response.close()
+                    time.sleep(delay)
+                    continue
+                break
             if response.is_redirect:
                 location=response.headers.get("Location")
                 response.close()
@@ -220,8 +238,8 @@ def official_candidates(school):
                 if not image_metadata_allowed(title): continue
                 found.append({"title":title or school["name"]+" 校园图片","url":urljoin(page,src),"page":page,
                               "license":"undocumented","redistributable":False,"sourceType":"official-site"})
-        except Exception:
-            continue
+        except Exception as exc:
+            raise RuntimeError(f"official image page failed ({page}): {exc}") from exc
     return found
 
 def commons_candidates(school):
@@ -229,10 +247,7 @@ def commons_candidates(school):
     api = "https://commons.wikimedia.org/w/api.php"
     params = {"action":"query","format":"json","generator":"search","gsrsearch":query,"gsrnamespace":6,
               "gsrlimit":30,"prop":"imageinfo","iiprop":"url|extmetadata","iiurlwidth":2400}
-    try:
-        data = get(api + "?" + requests.compat.urlencode(params)).json()
-    except Exception:
-        return []
+    data = get(api + "?" + requests.compat.urlencode(params)).json()
     out=[]
     for page in (data.get("query",{}).get("pages",{}) or {}).values():
         info=(page.get("imageinfo") or [{}])[0]; meta=info.get("extmetadata",{})
@@ -249,10 +264,7 @@ def commons_candidates(school):
 def openverse_candidates(school):
     api = "https://api.openverse.org/v1/images/"
     params = {"q": f'"{school["name"]}" campus landscape architecture building library gate courtyard -portrait -crowd -people', "license": "cc0,by,by-sa,pdm", "page_size": 30}
-    try:
-        data = get(api + "?" + requests.compat.urlencode(params)).json()
-    except Exception:
-        return []
+    data = get(api + "?" + requests.compat.urlencode(params)).json()
     out=[]
     for item in data.get("results",[]):
         title = " ".join([item.get("title",""), item.get("description","")])
@@ -291,8 +303,9 @@ def monoroll_candidates(school):
                             "page":"https://thisis.host/monoroll/","license":"CC BY-NC-SA 4.0",
                             "licenseUrl":"https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh",
                             "artist":author,"redistributable":False,"sourceType":"monoroll"})
-        except Exception:
+        except Exception as exc:
             _MONOROLL_CACHE=[]
+            raise RuntimeError(f"MonoRoll source failed: {exc}") from exc
     return [x for x in _MONOROLL_CACHE if image_metadata_allowed(x.get("title", "")) and
             monoroll_matches_school(x.get("title", ""), school["name"])][:10]
 
@@ -544,7 +557,7 @@ def main():
             print(f"[school:failed] {done}/{len(schools)} {school.get('name','')} ({sid}) error={exc}",flush=True)
     with ThreadPoolExecutor(max_workers=NETWORK_WORKERS) as network_pool:
         NETWORK_POOL = network_pool
-        with ThreadPoolExecutor(max_workers=6) as school_pool:
+        with ThreadPoolExecutor(max_workers=3) as school_pool:
             futures=[school_pool.submit(safe_collect,school) for school in schools]
             for future in as_completed(futures):
                 future.result()
@@ -553,6 +566,11 @@ def main():
     (stage/"index.json").write_text(json.dumps(index,ensure_ascii=False,indent=2),"utf-8")
     all_text_errors = sum(len(x.get("textSourceErrors",[])) for x in diagnostics)
     all_source_errors = sum(len(x.get("sourceErrors",[])) for x in diagnostics)
+    image_source_errors_by_source = {}
+    for school_result in diagnostics:
+        for error in school_result.get("sourceErrors", []):
+            source_name=error.get("source","unknown")
+            image_source_errors_by_source[source_name]=image_source_errors_by_source.get(source_name,0)+1
     source_totals = {}
     for school_result in diagnostics:
         for source_name, count in school_result.get("candidateCountsBySource",{}).items():
@@ -560,6 +578,7 @@ def main():
     (stage/"diagnostics.json").write_text(json.dumps({"schoolsScanned":len(schools),"schoolsPublished":len(records),
         "schoolsCompleted":len(diagnostics),"schoolsFailed":sum(1 for x in diagnostics if x.get("status")=="failed"),
         "textSourceErrorCount":all_text_errors,"imageSourceErrorCount":all_source_errors,
+        "imageSourceErrorsBySource":image_source_errors_by_source,
         "candidateCountsBySource":source_totals,"imageDownloadLimitPerSchool":MAX_IMAGE_DOWNLOADS_PER_SCHOOL,
         "schools":sorted(diagnostics,key=lambda x:x["id"])},ensure_ascii=False,indent=2),"utf-8")
     print(f"Scanned {len(schools)} schools; {len(records)} have at least one licensed image.")
